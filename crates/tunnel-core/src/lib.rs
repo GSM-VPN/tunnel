@@ -31,6 +31,8 @@ mod metrics;
 mod network;
 mod noise;
 mod peer;
+#[cfg(target_os = "windows")]
+mod windows_management_server;
 
 pub use address_pool::{AddressPoolError, ClientAddressPool, ClientAddresses};
 pub use codec::{TunnelHeader, TunnelPacket};
@@ -88,5 +90,7 @@ pub use session_endpoint::{SessionEndpointError, SessionEndpointTable};
 pub use session_table::{SessionTable, SessionTableError};
 pub use throughput::{FairByteRateLimiter, ThroughputMeter, ThroughputPolicy, ThroughputSample};
 pub use transport::{DatagramQueue, DatagramQueueError, TransportError, UdpTransport};
+#[cfg(target_os = "windows")]
+pub use windows_management_server::WindowsManagementServer;
 #[cfg(target_os = "windows")]
 pub use wintun_device::WintunDevice;

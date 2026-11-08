@@ -166,5 +166,6 @@ npm run lang:install
 ```
 
 Use `npm run lang:go` or `npm run lang:rust` to install one toolchain. The
-Controller-Core IPC currently uses Unix domain sockets, so Windows server
-deployment is not yet supported. See [`deploy/windows/README.md`](./deploy/windows/README.md).
+Controller-Core IPC uses Unix sockets on Unix and a named pipe on Windows.
+Windows VPN service deployment is not yet supported; see
+[`deploy/windows/README.md`](./deploy/windows/README.md).

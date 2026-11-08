@@ -1,11 +1,10 @@
 # Windows deployment status
 
-This repository is not ready to run as a VPN server on Windows yet. The current
-Go controller and Rust Core communicate through Unix domain sockets, and the
-Core executable only starts on Unix. The Windows Wintun adapter is present, but
-packet forwarding, controller IPC, and a Windows service entry point are not
-implemented. Building Windows binaries alone would produce a Core that exits
-at startup, so do not install it as a production service.
+Windows named-pipe IPC is implemented for the Go Controller and Rust Core.
+However, this repository is not ready to run as a VPN server on Windows yet.
+The Wintun adapter exists, but end-to-end packet forwarding and a Windows
+service entry point are not implemented. Do not install it as a production VPN
+service.
 
 ## Install the language toolchains
 
@@ -25,5 +24,6 @@ npm run lang:rust
 
 Open a new terminal after installation so the updated `PATH` is loaded. These
 commands install the language toolchains; they do not install a Windows VPN
-service. Once Windows IPC and the service/data-plane integration are complete,
-the Windows deployment steps can be added here.
+service. The named pipe defaults to `gsm-tunnel-core` (Windows pipe path
+`\\.\pipe\gsm-tunnel-core`). The Core and Controller must run under the same
+Windows service account because pipe access is restricted to its owner.

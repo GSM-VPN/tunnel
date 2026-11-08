@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/GSM-VPN/tunnel/internal/protocol"
@@ -28,7 +27,7 @@ func (client Client) Call(request protocol.ManagementRequest) (protocol.Manageme
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	connection, err := net.DialTimeout("unix", client.SocketPath, timeout)
+	connection, err := dialIPC(client.SocketPath, timeout)
 	if err != nil {
 		return protocol.ManagementResponse{}, fmt.Errorf("connect to core IPC: %w", err)
 	}
