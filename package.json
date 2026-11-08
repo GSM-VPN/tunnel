@@ -1,0 +1,11 @@
+{
+  "name": "gsm-tunnel-toolchain",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Windows development toolchain helpers for GSM Tunnel",
+  "scripts": {
+    "lang:go": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-languages.ps1 -Language go",
+    "lang:rust": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-languages.ps1 -Language rust",
+    "lang:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-languages.ps1 -Language all"
+  }
+}

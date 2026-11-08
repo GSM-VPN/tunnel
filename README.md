@@ -155,3 +155,16 @@ docs/                      설계·보안·운영·성능·플랫폼 문서
 
 브랜치·이슈·커밋·PR·CI 절차는 [`CONTRIBUTING.md`](./CONTRIBUTING.md)를
 따른다. 커밋 메시지는 저장소 규칙인 `type: Korean summary` 형식을 사용한다.
+
+## Windows toolchain setup
+
+With Node.js/npm and Windows App Installer (`winget`), install Go and
+Rust/Cargo with:
+
+```powershell
+npm run lang:install
+```
+
+Use `npm run lang:go` or `npm run lang:rust` to install one toolchain. The
+Controller-Core IPC currently uses Unix domain sockets, so Windows server
+deployment is not yet supported. See [`deploy/windows/README.md`](./deploy/windows/README.md).
