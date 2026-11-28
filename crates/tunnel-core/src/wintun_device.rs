@@ -62,6 +62,18 @@ impl WintunDevice {
         self.session.clone().ok_or(DeviceError::Closed)
     }
 
+    /// Returns a handle that blocks until the adapter has a packet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Closed`] after [`TunnelDevice::close`].
+    pub fn reader(&self) -> Result<WintunReader, DeviceError> {
+        Ok(WintunReader {
+            session: self.session()?,
+            mtu: self.mtu,
+        })
+    }
+
     /// Returns the Windows adapter's friendly name.
     ///
     /// # Errors
@@ -88,6 +100,43 @@ impl WintunDevice {
             .ok_or(DeviceError::Closed)?
             .get_mtu()
             .map_err(map_error)
+    }
+}
+
+/// Blocking read half of a [`WintunDevice`]. It cannot write.
+pub struct WintunReader {
+    session: Arc<wintun::Session>,
+    mtu: usize,
+}
+
+impl TunnelDevice for WintunReader {
+    fn mtu(&self) -> usize {
+        self.mtu
+    }
+
+    fn read_packet(&mut self, buffer: &mut [u8]) -> Result<usize, DeviceError> {
+        // The receive fails only once the session is shut down or broken.
+        let packet = self
+            .session
+            .receive_blocking()
+            .map_err(|_| DeviceError::Closed)?;
+        let packet = packet.bytes();
+        let target = buffer
+            .get_mut(..packet.len())
+            .ok_or(DeviceError::BufferTooSmall {
+                buffer: 0,
+                packet: packet.len(),
+            })?;
+        target.copy_from_slice(packet);
+        Ok(packet.len())
+    }
+
+    fn write_packet(&mut self, _packet: &[u8]) -> Result<usize, DeviceError> {
+        Err(DeviceError::Closed)
+    }
+
+    fn close(&mut self) -> Result<(), DeviceError> {
+        Ok(())
     }
 }
 

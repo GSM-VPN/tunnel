@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -34,7 +35,28 @@ func main() {
 	}
 }
 
+// loadEnvironment reads ENV_FILE, or the `.env` next to the executable, so that
+// the service works regardless of its working directory.
+func loadEnvironment() error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	directory := filepath.Dir(executable)
+	path := os.Getenv("ENV_FILE")
+	if path == "" {
+		path = filepath.Join(directory, ".env")
+	}
+	if err := vpnserver.LoadEnvFile(path); err != nil {
+		return err
+	}
+	return vpnserver.PrepareEnvironment(directory)
+}
+
 func run(logger *slog.Logger) error {
+	if err := loadEnvironment(); err != nil {
+		return fmt.Errorf("environment: %w", err)
+	}
 	config, err := vpnserver.LoadConfig()
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -60,7 +82,7 @@ func run(logger *slog.Logger) error {
 		ServerID: registration.ServerID, Logger: logger, PublicKey: config.PublicKey,
 	}
 	server := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(config.HTTPPort)),
+		Addr:              net.JoinHostPort(os.Getenv("BIND_HOST"), strconv.Itoa(config.HTTPPort)),
 		Handler:           api.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

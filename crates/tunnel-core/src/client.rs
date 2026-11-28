@@ -283,15 +283,15 @@ fn read_settings(input: &mut impl BufRead) -> Result<Settings, ClientError> {
     let dns = list(optional("dns").unwrap_or_default())
         .map(|server| server.parse().map_err(|_| invalid("dns")))
         .collect::<Result<Vec<_>, _>>()?;
-    // Hosts (`name:port`) that stay outside the tunnel. One that cannot be
-    // resolved is skipped: it is not needed to carry traffic.
+    // Hosts (`name:port`) that stay outside the tunnel, with every address they
+    // resolve to. One that cannot be resolved is skipped: it is not needed to
+    // carry traffic.
     let bypass = list(optional("bypass").unwrap_or_default())
         .filter_map(|host| host.to_socket_addrs().ok())
-        .filter_map(|mut addresses| {
-            addresses.find_map(|address| match address {
-                SocketAddr::V4(address) => Some(*address.ip()),
-                SocketAddr::V6(_) => None,
-            })
+        .flatten()
+        .filter_map(|address| match address {
+            SocketAddr::V4(address) => Some(*address.ip()),
+            SocketAddr::V6(_) => None,
         })
         .collect();
     let mtu = match optional("mtu") {

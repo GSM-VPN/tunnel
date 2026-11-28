@@ -120,4 +120,4 @@ pub use transport::{DatagramQueue, DatagramQueueError, TransportError, UdpTransp
 #[cfg(target_os = "windows")]
 pub use windows_management_server::WindowsManagementServer;
 #[cfg(target_os = "windows")]
-pub use wintun_device::WintunDevice;
+pub use wintun_device::{WintunDevice, WintunReader};

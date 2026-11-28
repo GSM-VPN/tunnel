@@ -49,6 +49,12 @@ func StartCore(ctx context.Context, config CoreCommand) (CoreProcess, error) {
 	)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
+	// The pipe stays open while this process lives, so a Core cannot outlive a
+	// killed Controller and keep the UDP port and tunnel adapter.
+	if _, err := command.StdinPipe(); err != nil {
+		return nil, fmt.Errorf("start tunnel core: %w", err)
+	}
+	command.Env = append(command.Env, "TUNNEL_CORE_EXIT_ON_STDIN_CLOSE=1")
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("start tunnel core: %w", err)
 	}
