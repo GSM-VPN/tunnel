@@ -185,6 +185,18 @@ impl PeerRegistry {
             .ok_or(PeerRegistryError::UnknownPeer)
     }
 
+    /// Returns the unexpired approval that owns a public key.
+    #[must_use]
+    pub fn find_by_public_key(
+        &self,
+        public_key: &[u8; 32],
+        now: SystemTime,
+    ) -> Option<&PeerAuthorization> {
+        self.peers
+            .values()
+            .find(|peer| peer.public_key == *public_key && peer.expires_at > now)
+    }
+
     /// Lists active, non-secret peer summaries.
     #[must_use]
     pub fn active_summaries(&self, now: SystemTime) -> Vec<PeerSummary> {
@@ -238,19 +250,19 @@ mod tests {
             public_key: key,
             ipv4: Some(Ipv4Addr::new(10, 80, 0, 2)),
             ipv6: Some(Ipv6Addr::LOCALHOST),
-            expires_at: UNIX_EPOCH + Duration::from_secs(120),
+            expires_at: UNIX_EPOCH + Duration::from_mins(2),
         }
     }
 
     #[test]
     fn authorizes_matching_key_until_expiry_and_hides_it_from_summary() {
-        let now = UNIX_EPOCH + Duration::from_secs(60);
+        let now = UNIX_EPOCH + Duration::from_mins(1);
         let key = [7; 32];
         let mut registry = PeerRegistry::new(1);
         registry.register(peer(1, key), now).unwrap();
         assert!(registry.is_authorized(1, &key, now));
         assert!(!registry.is_authorized(1, &[8; 32], now));
-        assert!(!registry.is_authorized(1, &key, UNIX_EPOCH + Duration::from_secs(120)));
+        assert!(!registry.is_authorized(1, &key, UNIX_EPOCH + Duration::from_mins(2)));
         let summaries = registry.active_summaries(now);
         assert_eq!(summaries.len(), 1);
         let summary_debug = format!("{:?}", summaries[0]);
@@ -272,7 +284,7 @@ mod tests {
             Err(PeerRegistryError::Capacity)
         );
         assert_eq!(
-            registry.register(peer(3, [3; 32]), UNIX_EPOCH + Duration::from_secs(120)),
+            registry.register(peer(3, [3; 32]), UNIX_EPOCH + Duration::from_mins(2)),
             Err(PeerRegistryError::InvalidExpiry)
         );
     }
@@ -342,7 +354,7 @@ mod tests {
         let mut registry = PeerRegistry::new(1);
         registry.register(peer(1, [1; 32]), UNIX_EPOCH).unwrap();
         assert_eq!(
-            registry.purge_expired(UNIX_EPOCH + Duration::from_secs(120)),
+            registry.purge_expired(UNIX_EPOCH + Duration::from_mins(2)),
             vec![1]
         );
         assert!(registry.is_empty());

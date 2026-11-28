@@ -86,23 +86,25 @@ cargo run -p tunnel-core --example client -- --server 127.0.0.1:51820 --message 
 transport만 확인한다. 자세한 범위는 [`examples/README.md`](./examples/README.md)를
 참조한다.
 
-## Linux 실 적용 준비
+## VPN Server와 클라이언트
 
-현재 구현된 Rust Core와 관리 IPC를 Linux systemd에서 기동하려면 다음 문서를
-따른다.
+| 실행 파일 | 역할 |
+| --- | --- |
+| `cmd/vpn-server` (Go) | Gateway 등록, 서명된 peer 승인·철회, Rust Core 실행 |
+| `tunnel-core` (Rust) | UDP·핸드셰이크·암호화·Linux TUN 또는 Windows Wintun 서버 데이터 경로 |
+| `tunnel-client` (Rust) | Windows(Wintun)·Linux 클라이언트. 설정을 표준 입력으로 받는다 |
+
+Windows 서버는 [`deploy/windows/README.md`](./deploy/windows/README.md), Linux 서버는 [`deploy/README.md`](./deploy/README.md)를 따른다. 설정 템플릿에는 실제
+secret이나 private key를 넣지 않는다.
+
+두 network namespace 사이에서 실제 TUN 통신을 확인하려면 root 권한이 있는 Linux에서 실행한다.
 
 ```bash
-cargo build --release --package tunnel-core --bin tunnel-core
+./scripts/test-linux-tunnel-e2e.sh
 ```
 
-설치·서비스 계정·환경 변수·systemd·소켓 권한·중지 절차는
-[`deploy/README.md`](./deploy/README.md)에 있다. 설정 템플릿은
-[`deploy/gsm-tunnel.env.example`](./deploy/gsm-tunnel.env.example), 서비스
-예시는 [`deploy/systemd/gsm-tunnel-core.service`](./deploy/systemd/gsm-tunnel-core.service)다.
-
-템플릿에는 실제 secret이나 private key를 넣지 않는다. 현재 예시는 Core
-프로세스와 관리 IPC만 기동하며, routing·NAT·DNS·firewall 규칙을 자동으로
-변경하지 않는다.
+Windows나 TUN이 없는 환경에서 제어 경로만 확인할 때는 `TUNNEL_CORE_DEVICE=discard`를 설정한다.
+이 모드는 트래픽을 전달하지 않는다.
 
 ## Benchmark
 
@@ -167,5 +169,4 @@ npm run lang:install
 
 Use `npm run lang:go` or `npm run lang:rust` to install one toolchain. The
 Controller-Core IPC uses Unix sockets on Unix and a named pipe on Windows.
-Windows VPN service deployment is not yet supported; see
-[`deploy/windows/README.md`](./deploy/windows/README.md).
+Windows VPN Server 설치는 [`deploy/windows/README.md`](./deploy/windows/README.md)를 따른다.

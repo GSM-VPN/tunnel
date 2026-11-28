@@ -4,6 +4,7 @@ use std::{
     io,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::SystemTime,
 };
 
@@ -13,13 +14,15 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 const IPC_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-use crate::{MAX_MANAGEMENT_FRAME_SIZE, ManagementRequest, ManagementService};
+use crate::{
+    MAX_MANAGEMENT_FRAME_SIZE, ManagementRequest, ManagementService, Metrics, server_runtime::lock,
+};
 
 /// Single-request Unix IPC server for the Rust Core.
 pub struct UnixManagementServer {
     listener: UnixListener,
     socket_path: PathBuf,
-    service: ManagementService,
+    service: Arc<Mutex<ManagementService>>,
     owner_uid: u32,
     allow_mutations: bool,
 }
@@ -32,6 +35,21 @@ impl UnixManagementServer {
     /// Returns an I/O error if the path cannot be removed or bound.
     pub fn bind(path: impl AsRef<Path>, service: ManagementService) -> io::Result<Self> {
         Self::bind_with_policy(path, service, true)
+    }
+
+    /// Binds a socket for a service that the data plane also uses.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the path cannot be removed or bound.
+    pub fn bind_shared(
+        path: impl AsRef<Path>,
+        service: Arc<Mutex<ManagementService>>,
+    ) -> io::Result<Self> {
+        let mut server =
+            Self::bind_with_policy(path, ManagementService::new(0, Metrics::default()), true)?;
+        server.service = service;
+        Ok(server)
     }
 
     /// Binds a socket with an explicit mutating-operation policy.
@@ -59,7 +77,7 @@ impl UnixManagementServer {
         Ok(Self {
             listener,
             socket_path,
-            service,
+            service: Arc::new(Mutex::new(service)),
             owner_uid,
             allow_mutations,
         })
@@ -84,9 +102,11 @@ impl UnixManagementServer {
         let Ok(request) = ManagementRequest::decode(&frame) else {
             return Ok(());
         };
-        let response =
-            self.service
-                .handle_with_permissions(&request, SystemTime::now(), self.allow_mutations);
+        let response = lock(&self.service).handle_with_permissions(
+            &request,
+            SystemTime::now(),
+            self.allow_mutations,
+        );
         let encoded = response.encode().map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, "response exceeds IPC limit")
         })?;

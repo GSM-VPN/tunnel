@@ -58,7 +58,7 @@ mod tests {
     #[test]
     fn defaults_to_specified_age_and_volume_limits() {
         let policy = KeyRotationPolicy::default();
-        assert_eq!(policy.max_age, Duration::from_secs(3_600));
+        assert_eq!(policy.max_age, Duration::from_hours(1));
         assert_eq!(policy.max_bytes, 1_073_741_824);
     }
 
@@ -66,7 +66,7 @@ mod tests {
     fn reports_the_first_reached_condition() {
         let policy = KeyRotationPolicy::default();
         assert_eq!(
-            policy.rotation_reason(Duration::from_secs(3_600), 0, 0),
+            policy.rotation_reason(Duration::from_hours(1), 0, 0),
             Some(RotationReason::Age)
         );
         assert_eq!(

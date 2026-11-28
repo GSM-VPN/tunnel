@@ -435,7 +435,7 @@ mod tests {
         let server_transport = UdpTransport::bind(loopback(), 1_400).expect("server binds");
         let server_address = server_transport.local_addr().expect("server address");
         let policy = KeyRotationPolicy {
-            max_age: std::time::Duration::from_secs(3_600),
+            max_age: std::time::Duration::from_hours(1),
             max_bytes: 25,
             max_sequence: u64::MAX - 1,
         };
@@ -487,7 +487,7 @@ mod tests {
         let client_transport = UdpTransport::bind(loopback(), 1_400).expect("client binds");
         let server_transport = UdpTransport::bind(loopback(), 1_400).expect("server binds");
         let policy = KeyRotationPolicy {
-            max_age: std::time::Duration::from_secs(3_600),
+            max_age: std::time::Duration::from_hours(1),
             max_bytes: u64::MAX,
             max_sequence: 0,
         };

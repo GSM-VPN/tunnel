@@ -150,9 +150,9 @@ impl Default for SessionPolicy {
             handshake_timeout: Duration::from_secs(5),
             max_handshake_attempts: 5,
             keepalive_after_idle: Duration::from_secs(25),
-            idle_timeout: Duration::from_secs(120),
+            idle_timeout: Duration::from_mins(2),
             reconnect_base_delay: Duration::from_secs(1),
-            reconnect_max_delay: Duration::from_secs(60),
+            reconnect_max_delay: Duration::from_mins(1),
             max_reconnect_attempts: 10,
             reconnect_data: ReconnectDataPolicy::Drop,
         }
@@ -424,8 +424,8 @@ mod tests {
         let policy = SessionPolicy::default();
         assert!(!policy.keepalive_due(Duration::from_secs(24)));
         assert!(policy.keepalive_due(Duration::from_secs(25)));
-        assert!(!policy.keepalive_due(Duration::from_secs(120)));
-        assert!(policy.peer_timed_out(Duration::from_secs(120)));
+        assert!(!policy.keepalive_due(Duration::from_mins(2)));
+        assert!(policy.peer_timed_out(Duration::from_mins(2)));
         assert_eq!(
             policy.idle_action(Duration::from_secs(24)),
             IdleAction::None
@@ -435,7 +435,7 @@ mod tests {
             IdleAction::SendKeepalive
         );
         assert_eq!(
-            policy.idle_action(Duration::from_secs(120)),
+            policy.idle_action(Duration::from_mins(2)),
             IdleAction::Reconnect
         );
         assert_eq!(policy.keepalives_per(Duration::from_hours(1)), 144);

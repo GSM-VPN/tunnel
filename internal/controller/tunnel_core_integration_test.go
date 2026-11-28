@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"runtime"
 	"testing"
@@ -42,6 +43,8 @@ func TestTunnelCoreBinaryManagementContract(t *testing.T) {
 		Env: []string{
 			// Deterministic test identity; it is never sent over IPC.
 			"SERVER_PRIVATE_KEY=" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			// The management contract does not need a privileged TUN device.
+			"TUNNEL_CORE_DEVICE=discard",
 		},
 	}
 	var process CoreProcess
@@ -79,6 +82,12 @@ func TestTunnelCoreBinaryManagementContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := client.Start(4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SetBlockList(9, protocol.BlockList{
+		Domains:  []string{"blocked.test"},
+		Networks: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	health, err := client.GetHealth(5)

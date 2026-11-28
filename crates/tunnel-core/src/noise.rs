@@ -3,6 +3,7 @@
 use std::time::SystemTime;
 
 use snow::{Builder, HandshakeState, TransportState, params::NoiseParams};
+use zeroize::Zeroizing;
 
 use crate::{PeerRegistry, ServerIdentity};
 
@@ -23,6 +24,12 @@ impl From<snow::Error> for NoiseHandshakeError {
     fn from(error: snow::Error) -> Self {
         Self::Snow(error)
     }
+}
+
+/// Directional data keys produced by a completed handshake.
+pub struct SessionKeys {
+    pub initiator_to_responder: Zeroizing<[u8; 32]>,
+    pub responder_to_initiator: Zeroizing<[u8; 32]>,
 }
 
 /// A two-message Noise IK handshake with a pinned responder static key.
@@ -90,6 +97,62 @@ impl NoiseHandshake {
         initiator_public_key: &[u8],
     ) -> Result<Self, NoiseHandshakeError> {
         Self::responder(identity.private_key(), initiator_public_key)
+    }
+
+    /// Builds a responder for a server that learns the initiator's static key
+    /// from the first message.
+    ///
+    /// The caller must check [`Self::remote_static`] against its approved
+    /// peers before answering. An unchecked response authorizes anyone.
+    ///
+    /// # Errors
+    ///
+    /// Returns a construction error when the static key or Noise parameters
+    /// are invalid.
+    pub fn responder_discovering_peer(
+        identity: &ServerIdentity,
+    ) -> Result<Self, NoiseHandshakeError> {
+        let params: NoiseParams = NOISE_IK_PARAMS.parse()?;
+        let state = Builder::new(params)
+            .local_private_key(identity.private_key())
+            .map_err(NoiseHandshakeError::from)?
+            .build_responder()
+            .map_err(NoiseHandshakeError::from)?;
+        Ok(Self {
+            state: Some(state),
+            expected_remote_static: None,
+        })
+    }
+
+    /// The peer's static public key, once a message carrying it was read.
+    #[must_use]
+    pub fn remote_static(&self) -> Option<[u8; 32]> {
+        self.state
+            .as_ref()
+            .and_then(HandshakeState::get_remote_static)
+            .and_then(|key| key.try_into().ok())
+    }
+
+    /// Consumes a completed handshake and returns the directional data keys.
+    ///
+    /// Tunnel datagrams may be lost or reordered, so they are protected by
+    /// [`crate::SessionCipher`] with explicit sequence numbers rather than by
+    /// the ordered Noise transport state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NoiseHandshakeError::NotFinished`] until all handshake
+    /// messages have been exchanged.
+    pub fn into_session_keys(mut self) -> Result<SessionKeys, NoiseHandshakeError> {
+        let mut state = self.state.take().ok_or(NoiseHandshakeError::NotFinished)?;
+        if !state.is_handshake_finished() {
+            return Err(NoiseHandshakeError::NotFinished);
+        }
+        let (initiator_to_responder, responder_to_initiator) = state.dangerously_get_raw_split();
+        Ok(SessionKeys {
+            initiator_to_responder: Zeroizing::new(initiator_to_responder),
+            responder_to_initiator: Zeroizing::new(responder_to_initiator),
+        })
     }
 
     /// Builds a responder only when the peer key is currently approved.

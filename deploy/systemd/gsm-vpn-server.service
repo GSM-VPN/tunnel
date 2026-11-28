@@ -1,5 +1,5 @@
 [Unit]
-Description=GSM Tunnel Rust Core
+Description=GSM VPN Server (Gateway connection and Tunnel Core)
 Documentation=https://github.com/GSM-VPN/tunnel/blob/develop/deploy/README.md
 After=network-online.target
 Wants=network-online.target
@@ -9,12 +9,18 @@ Type=simple
 User=gsm-tunnel
 Group=gsm-tunnel
 EnvironmentFile=/etc/gsm-tunnel/gsm-tunnel.env
-ExecStart=/usr/local/libexec/gsm-tunnel-core
+# Forwarding and NAT need root; the leading "+" runs only this step as root.
+ExecStartPre=+/usr/local/libexec/gsm-setup-network
+ExecStart=/usr/local/libexec/gsm-vpn-server
 RuntimeDirectory=gsm-tunnel
 RuntimeDirectoryMode=0750
-Restart=on-failure
+Restart=always
 RestartSec=2s
 UMask=0077
+# Creating and configuring the TUN interface.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+DeviceAllow=/dev/net/tun rw
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -136,6 +136,15 @@ func (client Client) UpdateConfiguration(requestID uint64, configuration protoco
 	return client.callSuccessful(protocol.ManagementRequest{Version: protocol.ManagementVersion, RequestID: requestID, Operation: protocol.OperationUpdateConfiguration, Payload: configuration.MarshalBinary()})
 }
 
+// SetBlockList replaces the destinations that the Core refuses to reach.
+func (client Client) SetBlockList(requestID uint64, list protocol.BlockList) (protocol.ManagementResponse, error) {
+	payload, err := list.MarshalBinary()
+	if err != nil {
+		return protocol.ManagementResponse{}, err
+	}
+	return client.callSuccessful(protocol.ManagementRequest{Version: protocol.ManagementVersion, RequestID: requestID, Operation: protocol.OperationSetBlockList, Payload: payload})
+}
+
 func (client Client) callSuccessful(request protocol.ManagementRequest) (protocol.ManagementResponse, error) {
 	response, err := client.Call(request)
 	if err != nil {

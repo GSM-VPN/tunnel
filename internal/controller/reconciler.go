@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -20,6 +21,7 @@ var (
 // restored whenever the Rust Core process starts again.
 type CoreDesiredState struct {
 	configuration *protocol.NetworkConfiguration
+	blockList     *protocol.BlockList
 	peers         map[uint64]protocol.PeerRegistration
 }
 
@@ -32,6 +34,14 @@ func NewCoreDesiredState() CoreDesiredState {
 func (state *CoreDesiredState) SetConfiguration(configuration protocol.NetworkConfiguration) {
 	copy := configuration
 	state.configuration = &copy
+}
+
+// SetBlockList records the destinations to refuse after Core startup.
+func (state *CoreDesiredState) SetBlockList(list protocol.BlockList) {
+	state.blockList = &protocol.BlockList{
+		Domains:  slices.Clone(list.Domains),
+		Networks: slices.Clone(list.Networks),
+	}
 }
 
 // RegisterPeer records an approved peer without retaining private material.
@@ -53,6 +63,9 @@ func (state CoreDesiredState) Snapshot() CoreDesiredState {
 	if state.configuration != nil {
 		configuration := *state.configuration
 		snapshot.configuration = &configuration
+	}
+	if state.blockList != nil {
+		snapshot.SetBlockList(*state.blockList)
 	}
 	for peerID, peer := range state.peers {
 		snapshot.peers[peerID] = clonePeer(peer)
@@ -86,12 +99,23 @@ func (s CoreSynchronizer) Synchronize(ctx context.Context, state CoreDesiredStat
 			return fmt.Errorf("%w during configuration: %v", ErrCoreSyncFailed, err)
 		}
 	}
+	// Before any peer can connect.
+	if state.blockList != nil {
+		if _, err := s.Client.SetBlockList(requestIDs.Next(), *state.blockList); err != nil {
+			return fmt.Errorf("%w during block list: %v", ErrCoreSyncFailed, err)
+		}
+	}
 	peerIDs := make([]uint64, 0, len(state.peers))
 	for peerID := range state.peers {
 		peerIDs = append(peerIDs, peerID)
 	}
 	sort.Slice(peerIDs, func(i, j int) bool { return peerIDs[i] < peerIDs[j] })
+	now := time.Now()
 	for _, peerID := range peerIDs {
+		// Core rejects expired approvals, which would fail the whole restore.
+		if !state.peers[peerID].ExpiresAt.After(now) {
+			continue
+		}
 		if _, err := s.Client.RegisterPeer(requestIDs.Next(), state.peers[peerID]); err != nil {
 			return fmt.Errorf("%w during peer %d: %v", ErrCoreSyncFailed, peerID, err)
 		}
@@ -112,7 +136,7 @@ func waitForSocket(ctx context.Context, path string, timeout, interval time.Dura
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for {
-		if _, err := os.Stat(path); err == nil {
+		if err := probeIPC(path); err == nil {
 			return nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: %v", ErrCoreSyncFailed, err)

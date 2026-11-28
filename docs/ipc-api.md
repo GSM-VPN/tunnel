@@ -43,6 +43,10 @@ session을 제거한다.
 `UpdateConfiguration`은 고정된 IPv4 `/16`·IPv6 `/64` prefix, UDP port, MTU, dual-stack flag, kill-switch
 flag를 담은 10바이트 payload를 사용한다. Core가 실행 중이 아닐 때만 configuration 변경을 허용한다.
 
+`SetBlockList`(operation 13)는 차단 목록 전체를 교체한다. payload는 big endian `u32` 도메인 수, 도메인마다 `u16`
+길이와 이름, `u32` IPv4 network 수, network마다 4바이트 주소와 1바이트 prefix 길이다. Controller는 Core 재시작 때
+peer 등록보다 먼저 이 목록을 복원한다.
+
 `GetStatistics`는 11개의 big endian `u64` 값으로 구성된 88바이트 payload를 반환한다. 순서는 active sessions, 송·수신 bytes,
 송·수신 packets, authentication failures, replay rejections, reconnects, handshake failures, keepalive
 failures, packet errors다. Go Controller는 이를 `Client.GetMetrics`를 통해 `protocol.MetricsSnapshot`으로
