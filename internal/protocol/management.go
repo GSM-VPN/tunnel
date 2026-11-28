@@ -40,10 +40,11 @@ const (
 	OperationGetMetrics
 	OperationUpdateConfiguration
 	OperationHealth
+	OperationSetBlockList
 )
 
 func (operation Operation) IsValid() bool {
-	return operation >= OperationInitialize && operation <= OperationHealth
+	return operation >= OperationInitialize && operation <= OperationSetBlockList
 }
 
 // ManagementRequest contains only control-plane metadata and opaque operation payload.

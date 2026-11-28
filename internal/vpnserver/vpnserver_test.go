@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +32,18 @@ type fakeCore struct {
 	state     controller.CoreState
 	applyErr  error
 	revokeErr error
+	listErr   error
+	lists     []protocol.BlockList
+}
+
+func (core *fakeCore) ApplyBlockList(_ context.Context, list protocol.BlockList, _ uint64) error {
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	if core.listErr != nil {
+		return core.listErr
+	}
+	core.lists = append(core.lists, list)
+	return nil
 }
 
 func newFakeCore() *fakeCore {
@@ -247,6 +261,10 @@ func TestRegistersAgainAfterTheGatewayDropsTheConnection(t *testing.T) {
 		defer connection.Close()
 		var snapshot Snapshot
 		if connection.ReadJSON(&snapshot) == nil {
+			// The same policy on both connections.
+			_ = connection.WriteJSON(map[string]any{"ok": true, "policy": map[string]any{
+				"domains": []string{"Blocked.test."}, "ips": []string{},
+			}})
 			reports <- snapshot
 		}
 		// Returning closes the connection, like a Gateway restart.
@@ -276,6 +294,40 @@ func TestRegistersAgainAfterTheGatewayDropsTheConnection(t *testing.T) {
 	}
 	if registration.ServerID() != "server-1" {
 		t.Fatal("server ID was not stored")
+	}
+	cancel()
+	core.mu.Lock()
+	defer core.mu.Unlock()
+	if len(core.lists) != 1 || !slices.Equal(core.lists[0].Domains, []string{"blocked.test"}) {
+		t.Fatalf("an unchanged block list must be applied once: %+v", core.lists)
+	}
+}
+
+func TestPolicyIsRetriedUntilTheCoreAcceptsIt(t *testing.T) {
+	core := newFakeCore()
+	registration := &Registration{Core: core, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	message := []byte(`{"policy":{"domains":[],"ips":["203.0.113.9","198.51.100.77/24","2001:db8::1","bad"]}}`)
+
+	core.listErr = errors.New("core is restarting")
+	registration.applyPolicy(context.Background(), message)
+	core.listErr = nil
+	registration.applyPolicy(context.Background(), message)
+	registration.applyPolicy(context.Background(), message)
+	// A Gateway without a policy changes nothing.
+	registration.applyPolicy(context.Background(), []byte(`{"ok":true}`))
+
+	if len(core.lists) != 1 {
+		t.Fatalf("applied %d times", len(core.lists))
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("203.0.113.9/32"), netip.MustParsePrefix("198.51.100.0/24")}
+	if !slices.Equal(core.lists[0].Networks, want) {
+		t.Fatalf("networks: %v", core.lists[0].Networks)
+	}
+
+	// Removing every entry is a change too.
+	registration.applyPolicy(context.Background(), []byte(`{"policy":{"domains":[],"ips":[]}}`))
+	if len(core.lists) != 2 || len(core.lists[1].Networks) != 0 {
+		t.Fatalf("empty policy was not applied: %+v", core.lists)
 	}
 }
 

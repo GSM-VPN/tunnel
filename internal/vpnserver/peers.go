@@ -23,8 +23,10 @@ var (
 	ErrCoreUnavailable = errors.New("tunnel core is not running")
 )
 
-// Core is the part of the Core controller that manages approvals.
+// Core is the part of the Core controller that manages approvals and the
+// block list.
 type Core interface {
+	ApplyBlockList(ctx context.Context, list protocol.BlockList, requestID uint64) error
 	ApplyPeerApproval(ctx context.Context, peer protocol.PeerRegistration, requestID uint64) error
 	RevokePeerApproval(ctx context.Context, peerID, requestID uint64) error
 	Status() controller.CoreStatus

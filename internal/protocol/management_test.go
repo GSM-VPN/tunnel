@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"encoding/binary"
+	"errors"
+	"net/netip"
 	"reflect"
 	"testing"
 	"time"
@@ -41,6 +43,30 @@ func TestManagementOperationsAreStableAndValidated(t *testing.T) {
 	request := ManagementRequest{Version: ManagementVersion, RequestID: 1, Operation: Operation(99)}
 	if _, err := request.MarshalFrame(); err != ErrUnknownOperation {
 		t.Fatalf("expected unknown operation error, got %v", err)
+	}
+}
+
+// The Core decodes this exact layout.
+func TestBlockListEncoding(t *testing.T) {
+	if OperationSetBlockList != 13 || !OperationSetBlockList.IsValid() {
+		t.Fatalf("unexpected operation contract: %d", OperationSetBlockList)
+	}
+	payload, err := (BlockList{
+		Domains:  []string{"a.test"},
+		Networks: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")},
+	}).MarshalBinary()
+	want := append([]byte{0, 0, 0, 1, 0, 6}, "a.test"...)
+	want = append(want, 0, 0, 0, 1, 203, 0, 113, 0, 24)
+	if err != nil || !reflect.DeepEqual(payload, want) {
+		t.Fatalf("encoded %v: %v", payload, err)
+	}
+	for _, invalid := range []BlockList{
+		{Domains: []string{""}},
+		{Networks: []netip.Prefix{netip.MustParsePrefix("2001:db8::/32")}},
+	} {
+		if _, err := invalid.MarshalBinary(); !errors.Is(err, ErrBlockListInvalid) {
+			t.Fatalf("accepted %+v: %v", invalid, err)
+		}
 	}
 }
 

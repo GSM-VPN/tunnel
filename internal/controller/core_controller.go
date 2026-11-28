@@ -192,6 +192,32 @@ func (controller *CoreController) removePeerApproval(ctx context.Context, peerID
 	return nil
 }
 
+// ApplyBlockList records the destinations to refuse and applies them
+// immediately when Core is running. Like an approval, the list stays in
+// desired state if the live IPC call fails.
+func (controller *CoreController) ApplyBlockList(ctx context.Context, list protocol.BlockList, requestID uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := list.MarshalBinary(); err != nil {
+		return err
+	}
+	controller.mu.Lock()
+	controller.desired.SetBlockList(list)
+	state := controller.state
+	socketPath := controller.config.SocketPath
+	logger := controller.logger
+	controller.mu.Unlock()
+	logCoreEvent(logger, "block_list_updated", "domains", len(list.Domains), "networks", len(list.Networks))
+	if state != CoreRunning {
+		return nil
+	}
+	if _, err := (Client{SocketPath: socketPath}).SetBlockList(requestID, list); err != nil {
+		return fmt.Errorf("set block list in Core: %w", err)
+	}
+	return nil
+}
+
 // DesiredState returns an isolated, secret-free synchronization snapshot.
 func (controller *CoreController) DesiredState() CoreDesiredState {
 	controller.mu.Lock()

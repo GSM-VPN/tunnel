@@ -7,12 +7,17 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
-    CryptoError, InnerIpVersion, Metrics, PacketType, ReceivedInitiation, ServerIdentity,
-    SessionId, TunnelPacket, session_link::SessionLink, validate_inner_ip_packet,
+    BlockList, CryptoError, Metrics, PacketType, ReceivedInitiation, ServerIdentity, SessionId,
+    TunnelPacket,
+    flow_filter::{FlowFilter, Verdict},
+    inner_reply::refuse_ipv6,
+    session_link::SessionLink,
+    tunnel_ipv6, validate_inner_ip_packet,
 };
 
 /// A session without authenticated traffic for this long is removed.
@@ -40,6 +45,8 @@ pub trait PeerDirectory {
     /// False once the control plane terminated the session.
     fn has_session(&self, session_id: SessionId) -> bool;
     fn session_closed(&mut self, session_id: SessionId);
+    /// Destinations that clients must not reach.
+    fn block_list(&self) -> Arc<BlockList>;
 }
 
 /// Inner network settings enforced on every packet.
@@ -60,6 +67,13 @@ pub enum ServerOutput {
     Reply(Vec<u8>, SocketAddr),
     /// Write this inner packet to the tunnel device.
     Deliver(Vec<u8>),
+    /// The server answered an inner packet itself.
+    Answer {
+        /// Send this datagram to the endpoint.
+        reply: Option<(Vec<u8>, SocketAddr)>,
+        /// Write this inner packet to the tunnel device.
+        deliver: Option<Vec<u8>>,
+    },
 }
 
 struct Session {
@@ -70,6 +84,7 @@ struct Session {
     endpoint: SocketAddr,
     created: Instant,
     last_received: Instant,
+    filter: FlowFilter,
 }
 
 #[derive(Default)]
@@ -175,6 +190,7 @@ impl ServerEngine {
     ) -> Option<(Vec<u8>, SocketAddr)> {
         // Other address families are expected from the host stack and dropped.
         let info = validate_inner_ip_packet(packet, self.config.inner_mtu, false).ok()?;
+        let block_list = directory.block_list();
         let IpAddr::V4(destination) = info.destination else {
             return None;
         };
@@ -184,6 +200,9 @@ impl ServerEngine {
             return None;
         }
         let session = self.sessions.get_mut(&session_id)?;
+        if session.filter.blocks_inbound(&block_list, packet) {
+            return None;
+        }
         let datagram = session.link.seal(PacketType::TransportData, packet)?;
         self.metrics
             .record_tx_for(session_id, datagram.len() as u64);
@@ -287,6 +306,7 @@ impl ServerEngine {
                 endpoint: source,
                 created: now,
                 last_received: now,
+                filter: FlowFilter::default(),
             },
         );
         ServerOutput::Reply(reply, source)
@@ -345,34 +365,74 @@ impl ServerEngine {
                 .map_or(ServerOutput::Nothing, |reply| {
                     ServerOutput::Reply(reply, source)
                 }),
-            _ => self.accept_inner_packet(session_id, plaintext, datagram_length),
+            _ => self.accept_inner_packet(
+                &directory.block_list(),
+                session_id,
+                plaintext,
+                datagram_length,
+                now,
+            ),
         }
     }
 
+    /// Checks that a client packet may leave the tunnel. IPv6 has no route
+    /// out of this server, so it is refused here instead of leaking past the
+    /// VPN on the client.
     fn accept_inner_packet(
         &mut self,
+        block_list: &BlockList,
         session_id: SessionId,
         packet: Vec<u8>,
         datagram_length: usize,
+        now: Instant,
     ) -> ServerOutput {
         let Some(session) = self.sessions.get(&session_id) else {
             return ServerOutput::Nothing;
         };
-        let allowed =
-            validate_inner_ip_packet(&packet, self.config.inner_mtu, false).is_ok_and(|info| {
-                info.version == InnerIpVersion::V4
-                    && info.source == IpAddr::V4(session.ipv4)
-                    && matches!(info.destination, IpAddr::V4(destination)
-                        if destination == self.config.server_address
+        let address = session.ipv4;
+        let source = validate_inner_ip_packet(&packet, self.config.inner_mtu, true)
+            .ok()
+            .filter(|info| match (info.source, info.destination) {
+                (IpAddr::V4(source), IpAddr::V4(destination)) => {
+                    source == address
+                        && (destination == self.config.server_address
                             || !self.is_tunnel_address(destination))
-            });
-        if !allowed {
+                }
+                (IpAddr::V6(source), _) => source == tunnel_ipv6(address),
+                (IpAddr::V4(_), IpAddr::V6(_)) => false,
+            })
+            .map(|info| info.source);
+        let Some(source) = source else {
             self.metrics.record_packet_error();
             return ServerOutput::Nothing;
-        }
+        };
         self.metrics
             .record_rx_for(session_id, datagram_length as u64);
-        ServerOutput::Deliver(packet)
+        let Some(session) = self.sessions.get_mut(&session_id) else {
+            return ServerOutput::Nothing;
+        };
+        let verdict = if source.is_ipv6() {
+            Verdict::Answer {
+                reply: refuse_ipv6(&packet),
+                forward: None,
+            }
+        } else {
+            session
+                .filter
+                .outbound(block_list, self.config.server_address, packet, now)
+        };
+        match verdict {
+            Verdict::Forward(packet) => ServerOutput::Deliver(packet),
+            Verdict::Answer { reply, forward } => ServerOutput::Answer {
+                reply: reply.and_then(|packet| {
+                    let datagram = session.link.seal(PacketType::TransportData, &packet)?;
+                    self.metrics
+                        .record_tx_for(session_id, datagram.len() as u64);
+                    Some((datagram, session.endpoint))
+                }),
+                deliver: forward,
+            },
+        }
     }
 
     /// Promotes a pending session and retires the peer's previous one.

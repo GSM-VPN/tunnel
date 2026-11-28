@@ -1,6 +1,7 @@
 //! Foundational types and codecs for the GSM Tunnel data plane.
 
 mod address_pool;
+mod block_list;
 mod client_engine;
 mod client_network;
 mod codec;
@@ -9,7 +10,9 @@ mod device;
 mod dns;
 mod encrypted_engine;
 mod engine;
+mod flow_filter;
 mod handshake;
+mod inner_reply;
 mod protocol;
 mod rate_limit;
 mod server_engine;
@@ -18,6 +21,7 @@ mod session;
 mod session_endpoint;
 mod session_link;
 mod session_table;
+mod sniff;
 mod throughput;
 mod transport;
 
@@ -41,6 +45,7 @@ mod peer;
 mod windows_management_server;
 
 pub use address_pool::{AddressPoolError, ClientAddressPool, ClientAddresses};
+pub use block_list::BlockList;
 pub use client_engine::{
     ClientEngine, ClientEngineConfig, ClientOutput, HANDSHAKE_RETRY, KEEPALIVE_INTERVAL,
     PEER_TIMEOUT, REKEY_AFTER,
@@ -66,8 +71,8 @@ pub use handshake::{
 pub use identity::{IdentityConfigError, ServerIdentity, decode_key};
 pub use ip_packet::{
     InnerIpPacketError, InnerIpPacketInfo, InnerIpVersion, PeerSourcePolicy, ipv4_header_checksum,
-    is_tunnel_ipv4_address, validate_inner_ip_packet, validate_inner_ip_packet_from_peer,
-    validate_inner_ip_packet_from_tunnel,
+    is_tunnel_ipv4_address, tunnel_ipv6, validate_inner_ip_packet,
+    validate_inner_ip_packet_from_peer, validate_inner_ip_packet_from_tunnel,
 };
 pub use key_rotation::{KeyRotationPolicy, RotationReason};
 #[cfg(target_os = "linux")]
@@ -77,11 +82,11 @@ pub use management::{
     MAX_MANAGEMENT_FRAME_SIZE, ManagementError, ManagementRequest, ManagementResponse,
     ManagementService, OPERATION_CREATE_SESSION, OPERATION_GET_HEALTH, OPERATION_GET_SESSION,
     OPERATION_GET_STATISTICS, OPERATION_INITIALIZE, OPERATION_LIST_SESSIONS,
-    OPERATION_REGISTER_PEER, OPERATION_REMOVE_PEER, OPERATION_START, OPERATION_STOP,
-    OPERATION_TERMINATE_SESSION, OPERATION_UPDATE_CONFIGURATION, PeerRegistrationPayload,
-    STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN, STATUS_NOT_FOUND,
-    STATUS_NOT_IMPLEMENTED, STATUS_OK, STATUS_UNAVAILABLE, decode_peer_registration,
-    decode_peer_removal, encode_peer_registration, encode_peer_removal,
+    OPERATION_REGISTER_PEER, OPERATION_REMOVE_PEER, OPERATION_SET_BLOCK_LIST, OPERATION_START,
+    OPERATION_STOP, OPERATION_TERMINATE_SESSION, OPERATION_UPDATE_CONFIGURATION,
+    PeerRegistrationPayload, STATUS_BAD_REQUEST, STATUS_CONFLICT, STATUS_FORBIDDEN,
+    STATUS_NOT_FOUND, STATUS_NOT_IMPLEMENTED, STATUS_OK, STATUS_UNAVAILABLE,
+    decode_peer_registration, decode_peer_removal, encode_peer_registration, encode_peer_removal,
 };
 #[cfg(unix)]
 pub use management_server::UnixManagementServer;

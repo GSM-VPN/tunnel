@@ -8,7 +8,8 @@
 ## 호환성
 
 Gateway, VPN Server, Windows 클라이언트를 **함께** 교체해야 한다. WireGuard 구성 요소와는
-연결되지 않는다. 터널 대역은 `10.80.0.0/16`, 서버 주소는 `10.80.0.1`이며 IPv4만 전달한다.
+연결되지 않는다. 터널 대역은 `10.80.0.0/16`, 서버 주소는 `10.80.0.1`이며 인터넷으로는 IPv4만 전달한다.
+IPv6 처리와 사이트 차단은 [아래](#ipv6와-사이트-차단)를 본다.
 
 ## 사전 조건
 
@@ -48,8 +49,33 @@ sudo journalctl -u gsm-vpn-server.service --since -5m --no-pager
 ```
 
 이어서 Windows 클라이언트에서 연결해 외부 IP 변화, DNS와 IPv6 누출, 해제 후 접속 차단,
-Gateway 재시작 후 자동 복구를 확인한다. IPv6는 터널로 보내지 않으므로 IPv6가 있는 회선에서는
-IPv6 트래픽이 VPN 밖으로 나간다.
+Gateway 재시작 후 자동 복구를 확인한다.
+
+## IPv6와 사이트 차단
+
+두 기능은 Tunnel Core가 처리하므로 서버에 추가 설정이 없다. Linux와 Windows에서 같다.
+
+**IPv6.** 전체 터널 클라이언트는 IPv6도 터널로 보낸다. 클라이언트의 IPv6 주소는
+`fd80:1234:5678::<IPv4 32비트>`이다. 서버는 IPv6를 인터넷으로 전달하지 않고, TCP에는 RST를,
+나머지에는 ICMPv6 no route를 보낸다. 애플리케이션은 IPv4를 사용하며 IPv6 전용 사이트에는 접속할
+수 없다. 물리 네트워크의 link-local, 로컬 대역은 터널 밖에 남는다.
+
+**사이트 차단.** Gateway가 `/vpn/info` WebSocket으로 보내는 목록을 적용한다. 변경은 연결 중인
+클라이언트에도 바로 적용된다. 도메인은 하위 도메인까지 포함한다.
+
+| 접속 | 서버 동작 |
+| --- | --- |
+| 차단 도메인의 A 조회 (UDP 53) | `10.80.0.1` 응답. 다른 record type은 빈 응답 |
+| 차단 대상의 HTTP (80, 8080) | `404 Not Found` |
+| 이미 알고 있는 IP로 보낸 차단 `Host` (80) | `404 Not Found` |
+| HTTPS (TLS server name) | 연결 reset. 인증서 없이는 페이지를 보낼 수 없다 |
+| 차단 IP·CIDR의 그 밖의 통신 | reset 또는 ICMP prohibited |
+
+도메인이 하나라도 차단되어 있으면 서버가 조회와 server name을 볼 수 있도록 QUIC(UDP 443),
+DNS over TLS(853), 주요 DNS over HTTPS 서비스도 거절한다.
+
+한계: 목록에 없는 DNS over HTTPS 서비스와 TLS Encrypted ClientHello를 함께 쓰면 HTTPS 차단을 피할
+수 있다. TCP 53 조회, fragment된 packet, 80·443 이외 port의 server name은 검사하지 않는다.
 
 ## 중지와 되돌리기
 

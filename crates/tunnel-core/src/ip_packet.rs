@@ -222,7 +222,8 @@ fn contains_ipv6(network: Ipv6Addr, prefix: u8, address: Ipv6Addr) -> bool {
     (u128::from(network) & mask) == (u128::from(address) & mask)
 }
 
-fn checksum(header: &[u8]) -> u16 {
+/// The one's complement checksum of RFC 1071.
+pub(crate) fn checksum(header: &[u8]) -> u16 {
     let mut sum = 0u32;
     let (chunks, remainder) = header.as_chunks::<2>();
     for chunk in chunks {
@@ -246,6 +247,15 @@ pub fn ipv4_header_checksum(header: &[u8]) -> u16 {
         copy[11] = 0;
     }
     checksum(&copy)
+}
+
+/// The IPv6 address of the client that holds this tunnel IPv4 address: the
+/// IPv4 address inside `fd80:1234:5678::/64`. Both ends derive it, so the
+/// control plane does not carry it.
+#[must_use]
+pub fn tunnel_ipv6(ipv4: Ipv4Addr) -> Ipv6Addr {
+    let prefix = u128::from(Ipv6Addr::new(0xfd80, 0x1234, 0x5678, 0, 0, 0, 0, 0));
+    Ipv6Addr::from(prefix | u128::from(u32::from(ipv4)))
 }
 
 /// Returns whether an IPv4 address is in the fixed GSM tunnel network.

@@ -1,9 +1,13 @@
 //! Host network changes made by the tunnel client, expressed as argv commands
 //! so that they can be tested without changing the machine.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::NetworkCommand;
+
+/// The two halves of the IPv6 address space. They are more specific than the
+/// host's default route but leave link and local routes in place.
+const IPV6_ROUTES: [&str; 2] = ["::/1", "8000::/1"];
 
 /// An IPv4 prefix sent through the tunnel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +26,17 @@ impl Ipv4Route {
             network: address.parse().ok()?,
             prefix,
         })
+    }
+
+    /// Whether the routes together capture all IPv4 traffic.
+    #[must_use]
+    pub fn cover_everything(routes: &[Self]) -> bool {
+        let half = |first: u8| {
+            routes
+                .iter()
+                .any(|route| route.prefix == 1 && route.network.octets()[0] & 0x80 == first)
+        };
+        routes.iter().any(|route| route.prefix == 0) || half(0) && half(0x80)
     }
 
     #[must_use]
@@ -60,6 +75,8 @@ pub struct ExceptionRoute {
 pub struct ClientNetworkSettings {
     pub interface: String,
     pub address: Ipv4Addr,
+    /// Set for a full tunnel: all IPv6 traffic then enters the tunnel too.
+    pub ipv6: Option<Ipv6Addr>,
     pub routes: Vec<Ipv4Route>,
     pub dns: Vec<Ipv4Addr>,
     pub endpoint: Ipv4Addr,
@@ -115,6 +132,30 @@ impl ClientNetworkSettings {
                 "metric=1",
                 "store=active",
             ]));
+        }
+        if let Some(address) = self.ipv6 {
+            commands.push(netsh([
+                "interface",
+                "ipv6",
+                "add",
+                "address",
+                &format!("interface={}", self.interface),
+                &format!("address={address}/128"),
+                "store=active",
+            ]));
+            for route in IPV6_ROUTES {
+                commands.push(netsh([
+                    "interface",
+                    "ipv6",
+                    "add",
+                    "route",
+                    &format!("prefix={route}"),
+                    &format!("interface={}", self.interface),
+                    "nexthop=::",
+                    "metric=1",
+                    "store=active",
+                ]));
+            }
         }
         for (index, server) in self.dns.iter().enumerate() {
             let address = format!("address={server}");
@@ -187,6 +228,20 @@ impl ClientNetworkSettings {
                 "dev",
                 &self.interface,
             ]));
+        }
+        if let Some(address) = self.ipv6 {
+            commands.push(ip([
+                "-6",
+                "addr",
+                "add",
+                &format!("{address}/128"),
+                "dev",
+                &self.interface,
+                "nodad",
+            ]));
+            for route in IPV6_ROUTES {
+                commands.push(ip(["-6", "route", "add", route, "dev", &self.interface]));
+            }
         }
         commands
     }
@@ -300,6 +355,7 @@ mod tests {
         ClientNetworkSettings {
             interface: "GSMVPN".to_owned(),
             address: Ipv4Addr::new(10, 80, 0, 2),
+            ipv6: None,
             routes: routes
                 .iter()
                 .map(|route| Ipv4Route::parse(route).unwrap())
@@ -325,6 +381,28 @@ mod tests {
         );
         assert!(Ipv4Route::parse("10.0.0.0/33").is_none());
         assert!(Ipv4Route::parse("::/0").is_none());
+    }
+
+    #[test]
+    fn a_full_tunnel_captures_ipv6() {
+        let full = |routes: &[&str]| Ipv4Route::cover_everything(&settings(routes).routes);
+        assert!(full(&["0.0.0.0/0"]));
+        assert!(full(&["0.0.0.0/1", "128.0.0.0/1"]));
+        assert!(!full(&["0.0.0.0/1"]));
+        assert!(!full(&["10.80.0.0/16"]));
+
+        let mut settings = settings(&["0.0.0.0/0"]);
+        settings.ipv6 = Some(crate::tunnel_ipv6(settings.address));
+        for commands in [settings.windows_apply(&[]), settings.linux_apply(&[])] {
+            let lines: Vec<String> = commands.iter().map(|c| c.args.join(" ")).collect();
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("fd80:1234:5678::a50:2/128"))
+            );
+            assert!(lines.iter().any(|line| line.contains("::/1")));
+            assert!(lines.iter().any(|line| line.contains("8000::/1")));
+        }
     }
 
     #[test]

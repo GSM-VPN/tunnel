@@ -190,9 +190,13 @@ fn spawn(
                         Some(ServerOutput::Reply(datagram, endpoint)) => {
                             let _ = socket.send_to(&datagram, endpoint);
                         }
-                        Some(ServerOutput::Deliver(packet)) => {
-                            if let Err(error) = writer.write_packet(&packet) {
-                                eprintln!("tunnel device write failed: {error}");
+                        Some(ServerOutput::Deliver(packet)) => write(&mut *writer, &packet),
+                        Some(ServerOutput::Answer { reply, deliver }) => {
+                            if let Some((datagram, endpoint)) = reply {
+                                let _ = socket.send_to(&datagram, endpoint);
+                            }
+                            if let Some(packet) = deliver {
+                                write(&mut *writer, &packet);
                             }
                         }
                         Some(ServerOutput::Nothing) | None => {}
@@ -211,6 +215,12 @@ fn spawn(
         })
         .map_err(|error| format!("start UDP worker: {error}"))?;
     Ok(())
+}
+
+fn write(device: &mut (dyn TunnelDevice + Send), packet: &[u8]) {
+    if let Err(error) = device.write_packet(packet) {
+        eprintln!("tunnel device write failed: {error}");
+    }
 }
 
 /// The protected state stays consistent across a panic in another thread

@@ -9,7 +9,7 @@ use std::{
 use zeroize::Zeroizing;
 
 use crate::{
-    ClientHandshake, PacketType, SessionId, TunnelPacket, session_link::SessionLink,
+    ClientHandshake, PacketType, SessionId, TunnelPacket, session_link::SessionLink, tunnel_ipv6,
     validate_inner_ip_packet,
 };
 
@@ -141,8 +141,8 @@ impl ClientEngine {
         session.last_received = now;
         match packet.header.packet_type {
             PacketType::TransportData
-                if validate_inner_ip_packet(&plaintext, self.config.inner_mtu, false)
-                    .is_ok_and(|info| info.destination == IpAddr::V4(self.config.address)) =>
+                if validate_inner_ip_packet(&plaintext, self.config.inner_mtu, true)
+                    .is_ok_and(|info| is_own_address(self.config.address, info.destination)) =>
             {
                 ClientOutput::Deliver(plaintext)
             }
@@ -157,8 +157,8 @@ impl ClientEngine {
 
     /// Encrypts a packet read from the tunnel device.
     pub fn handle_tunnel_packet(&mut self, packet: &[u8]) -> Option<Vec<u8>> {
-        let info = validate_inner_ip_packet(packet, self.config.inner_mtu, false).ok()?;
-        if info.source != IpAddr::V4(self.config.address) {
+        let info = validate_inner_ip_packet(packet, self.config.inner_mtu, true).ok()?;
+        if !is_own_address(self.config.address, info.source) {
             return None;
         }
         self.session
@@ -225,10 +225,15 @@ impl ClientEngine {
     }
 }
 
+/// The client owns its IPv4 address and the IPv6 address derived from it.
+fn is_own_address(address: Ipv4Addr, candidate: IpAddr) -> bool {
+    candidate == IpAddr::V4(address) || candidate == IpAddr::V6(tunnel_ipv6(address))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
-        net::{IpAddr, Ipv4Addr, SocketAddr},
+        net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
@@ -405,6 +410,70 @@ mod tests {
                 ClientOutput::Deliver(inbound)
             );
         }
+    }
+
+    #[test]
+    fn ipv6_is_refused_inside_the_tunnel() {
+        let mut network = Network::new();
+        let mut peer = network.peer(1);
+        network.exchange(&mut peer);
+        // A UDP datagram toward an internet address.
+        let source = crate::tunnel_ipv6(peer.address);
+        let mut packet = vec![0x60, 0, 0, 0, 0, 8, 17, 64];
+        packet.extend_from_slice(&source.octets());
+        packet.extend_from_slice(&"2001:db8::7".parse::<Ipv6Addr>().unwrap().octets());
+        packet.extend_from_slice(&[0xc3, 0x50, 0, 53, 0, 8, 0, 0]);
+
+        let datagram = peer.engine.handle_tunnel_packet(&packet).unwrap();
+        let ServerOutput::Answer {
+            reply: Some((reply, endpoint)),
+            deliver: None,
+        } = network.send_to_server(&peer, &datagram)
+        else {
+            panic!("IPv6 was not refused");
+        };
+        assert_eq!(endpoint, peer.endpoint);
+        let ClientOutput::Deliver(error) = peer.engine.handle_datagram(&reply, network.now) else {
+            panic!("the refusal did not reach the client");
+        };
+        assert_eq!(error[6], 58, "ICMPv6");
+        assert_eq!(&error[24..40], &source.octets());
+        assert_eq!((error[40], error[41]), (1, 0), "no route");
+
+        // Another source address is dropped.
+        packet[23] ^= 1;
+        assert!(peer.engine.handle_tunnel_packet(&packet).is_none());
+    }
+
+    #[test]
+    fn the_block_list_from_the_control_plane_is_enforced() {
+        let mut network = Network::new();
+        let mut peer = network.peer(1);
+        network.exchange(&mut peer);
+        let mut payload = 0_u32.to_be_bytes().to_vec();
+        payload.extend_from_slice(&1_u32.to_be_bytes());
+        payload.extend_from_slice(&INTERNET.octets());
+        payload.push(32);
+        network.manage(crate::OPERATION_SET_BLOCK_LIST, payload);
+
+        let outbound = ipv4(peer.address, INTERNET);
+        let datagram = peer.engine.handle_tunnel_packet(&outbound).unwrap();
+        assert!(matches!(
+            network.send_to_server(&peer, &datagram),
+            ServerOutput::Answer { deliver: None, .. }
+        ));
+        assert!(
+            network
+                .forward_to_peer(&ipv4(INTERNET, peer.address))
+                .is_none()
+        );
+
+        network.manage(crate::OPERATION_SET_BLOCK_LIST, vec![0; 8]);
+        let datagram = peer.engine.handle_tunnel_packet(&outbound).unwrap();
+        assert_eq!(
+            network.send_to_server(&peer, &datagram),
+            ServerOutput::Deliver(outbound)
+        );
     }
 
     #[test]

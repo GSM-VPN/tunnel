@@ -39,6 +39,10 @@ type Registration struct {
 	Logger *slog.Logger
 
 	serverID atomic.Value
+	// The block list that the Core accepted last. Only the reading goroutine of
+	// one connection uses these at a time.
+	appliedPolicy   []byte
+	policyRequestID uint64
 }
 
 // Snapshot is the state reported to the Gateway.
@@ -110,14 +114,23 @@ func (registration *Registration) session(ctx context.Context) (bool, error) {
 	// The Gateway answers every report, so silence means the link is dead.
 	patience := 3*registration.Config.Heartbeat + gatewayTimeout
 	closed := make(chan error, 1)
+	reading := make(chan struct{})
 	go func() {
+		defer close(reading)
 		for {
 			_ = connection.SetReadDeadline(time.Now().Add(patience))
-			if _, _, err := connection.ReadMessage(); err != nil {
+			_, message, err := connection.ReadMessage()
+			if err != nil {
 				closed <- err
 				return
 			}
+			registration.applyPolicy(ctx, message)
 		}
+	}()
+	// The reader must have ended before the next connection starts one.
+	defer func() {
+		_ = connection.Close()
+		<-reading
 	}()
 
 	ticker := time.NewTicker(registration.Config.Heartbeat)
@@ -136,6 +149,37 @@ func (registration *Registration) session(ctx context.Context) (bool, error) {
 		case <-registration.Peers.Changed():
 		}
 	}
+}
+
+// applyPolicy gives the Core the block list carried by a Gateway message, if
+// it differs from the one in effect. The Gateway repeats it in every answer, so
+// a failure is retried with the next one.
+func (registration *Registration) applyPolicy(ctx context.Context, message []byte) {
+	var content struct {
+		Policy *Policy `json:"policy"`
+	}
+	if err := json.Unmarshal(message, &content); err != nil || content.Policy == nil {
+		return
+	}
+	list, invalid := content.Policy.BlockList()
+	encoded, err := list.MarshalBinary()
+	if err != nil {
+		registration.Logger.Error("block list rejected", "error", err)
+		return
+	}
+	if bytes.Equal(encoded, registration.appliedPolicy) {
+		return
+	}
+	if len(invalid) > 0 {
+		registration.Logger.Warn("ignored block list entries", "entries", invalid)
+	}
+	// Separate from the request IDs of synchronization and approvals.
+	registration.policyRequestID++
+	if err := registration.Core.ApplyBlockList(ctx, list, 2<<32+registration.policyRequestID); err != nil {
+		registration.Logger.Warn("apply block list", "error", err)
+		return
+	}
+	registration.appliedPolicy = encoded
 }
 
 func (registration *Registration) register(ctx context.Context) (string, error) {

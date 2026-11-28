@@ -2,10 +2,11 @@
 
 use std::{
     collections::HashMap,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{ApprovedPeer, PeerDirectory, SessionId};
+use crate::{ApprovedPeer, BlockList, PeerDirectory, SessionId};
 use crate::{
     LifecycleState, Metrics, PeerAuthorization, PeerRegistry, PeerRegistryError,
     TunnelNetworkConfig,
@@ -31,6 +32,8 @@ pub const OPERATION_LIST_SESSIONS: u16 = 9;
 pub const OPERATION_GET_STATISTICS: u16 = 10;
 pub const OPERATION_UPDATE_CONFIGURATION: u16 = 11;
 pub const OPERATION_GET_HEALTH: u16 = 12;
+/// Replaces the destinations that clients must not reach.
+pub const OPERATION_SET_BLOCK_LIST: u16 = 13;
 pub const STATUS_OK: u16 = 200;
 pub const STATUS_BAD_REQUEST: u16 = 400;
 pub const STATUS_NOT_FOUND: u16 = 404;
@@ -43,7 +46,7 @@ const SESSION_PAYLOAD_SIZE: usize = 12;
 const CONFIG_PAYLOAD_SIZE: usize = 10;
 
 fn is_known_operation(operation: u16) -> bool {
-    (OPERATION_INITIALIZE..=OPERATION_GET_HEALTH).contains(&operation)
+    (OPERATION_INITIALIZE..=OPERATION_SET_BLOCK_LIST).contains(&operation)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,6 +75,7 @@ pub struct ManagementService {
     state: EngineState,
     config: TunnelNetworkConfig,
     sessions: HashMap<u32, ManagedSession>,
+    block_list: Arc<BlockList>,
 }
 
 /// Starts packet forwarding with the accepted network configuration.
@@ -105,6 +109,7 @@ impl ManagementService {
             state: EngineState::Uninitialized,
             config: TunnelNetworkConfig::default(),
             sessions: HashMap::new(),
+            block_list: Arc::default(),
         }
     }
 
@@ -178,6 +183,7 @@ impl ManagementService {
             OPERATION_GET_SESSION => self.get_session(&request.payload),
             OPERATION_LIST_SESSIONS => (STATUS_OK, 0, encode_sessions(&self.sessions)),
             OPERATION_UPDATE_CONFIGURATION => self.update_configuration(&request.payload),
+            OPERATION_SET_BLOCK_LIST => self.set_block_list(&request.payload),
             _ => (STATUS_NOT_IMPLEMENTED, 3, Vec::new()),
         };
         ManagementResponse {
@@ -372,6 +378,16 @@ impl ManagementService {
         }
     }
 
+    fn set_block_list(&mut self, payload: &[u8]) -> (u16, u16, Vec<u8>) {
+        match BlockList::decode(payload) {
+            Some(block_list) => {
+                self.block_list = Arc::new(block_list);
+                (STATUS_OK, 0, Vec::new())
+            }
+            None => (STATUS_BAD_REQUEST, 8, Vec::new()),
+        }
+    }
+
     fn health(&self) -> (u16, u16, Vec<u8>) {
         let (status, label) = match self.state {
             EngineState::Running => (STATUS_OK, "running"),
@@ -419,6 +435,10 @@ impl PeerDirectory for ManagementService {
         if self.sessions.remove(&session_id.0).is_some() {
             self.metrics.session_closed_for(session_id);
         }
+    }
+
+    fn block_list(&self) -> Arc<BlockList> {
+        Arc::clone(&self.block_list)
     }
 }
 

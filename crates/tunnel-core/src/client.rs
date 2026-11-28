@@ -2,7 +2,7 @@
 
 use std::{
     io::{BufRead, Write},
-    net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket},
     process::Command,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -321,6 +321,8 @@ fn read_settings(input: &mut impl BufRead) -> Result<Settings, ClientError> {
         network: ClientNetworkSettings {
             interface,
             address,
+            ipv6: (Ipv4Route::cover_everything(&routes) && host_has_ipv6())
+                .then(|| tunnel_core::tunnel_ipv6(address)),
             routes,
             dns,
             endpoint: *endpoint_v4.ip(),
@@ -330,6 +332,12 @@ fn read_settings(input: &mut impl BufRead) -> Result<Settings, ClientError> {
         no_device: optional("device") == Some("none"),
         wintun_path: optional("wintun").unwrap_or("wintun.dll").to_owned(),
     })
+}
+
+/// A host with IPv6 switched off cannot leak through it and cannot be given an
+/// IPv6 address either.
+fn host_has_ipv6() -> bool {
+    UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
 }
 
 fn list(value: &str) -> impl Iterator<Item = &str> {
