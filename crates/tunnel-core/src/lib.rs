@@ -46,7 +46,8 @@ pub use client_engine::{
     PEER_TIMEOUT, REKEY_AFTER,
 };
 pub use client_network::{
-    ClientNetworkSettings, Ipv4Route, PhysicalRoute, parse_linux_route, parse_windows_route,
+    ClientNetworkSettings, ExceptionRoute, Ipv4Route, PhysicalRoute, parse_linux_route,
+    parse_windows_route,
 };
 pub use codec::{TunnelHeader, TunnelPacket};
 pub use crypto::{ConcurrentReplayWindow, CryptoError, ReplayWindow, SessionCipher};

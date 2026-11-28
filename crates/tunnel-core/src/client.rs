@@ -13,8 +13,8 @@ use std::{
 };
 
 use tunnel_core::{
-    ClientEngine, ClientEngineConfig, ClientNetworkSettings, ClientOutput, Ipv4Route,
-    MAX_PACKET_SIZE, NetworkCommand, PhysicalRoute,
+    ClientEngine, ClientEngineConfig, ClientNetworkSettings, ClientOutput, ExceptionRoute,
+    Ipv4Route, MAX_PACKET_SIZE, NetworkCommand, PhysicalRoute,
 };
 use zeroize::Zeroizing;
 
@@ -95,11 +95,19 @@ pub fn run() -> Result<(), ClientError> {
             &settings.wintun_path,
         )?)
     };
-    let physical = match device.as_ref() {
-        Some(_) if settings.network.needs_endpoint_route() => {
-            Some(physical_route(settings.network.endpoint)?)
-        }
-        _ => None,
+    let exceptions = match device.as_ref() {
+        Some(_) => settings
+            .network
+            .exception_destinations()
+            .into_iter()
+            .map(|destination| {
+                Ok(ExceptionRoute {
+                    destination,
+                    via: physical_route(destination)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ClientError>>()?,
+        None => Vec::new(),
     };
 
     let result = serve(
@@ -108,7 +116,7 @@ pub fn run() -> Result<(), ClientError> {
         &mut buffer,
         &stop,
         &settings.network,
-        physical.as_ref(),
+        &exceptions,
         device.as_mut(),
     );
 
@@ -116,7 +124,7 @@ pub fn run() -> Result<(), ClientError> {
         let _ = socket.send(&notice);
     }
     if device.is_some() {
-        for command in rollback_commands(&settings.network, physical.as_ref()) {
+        for command in rollback_commands(&settings.network, &exceptions) {
             if let Err(error) = execute(&command) {
                 report(&format!("error rollback {error}"));
             }
@@ -134,15 +142,15 @@ fn serve(
     buffer: &mut [u8],
     stop: &AtomicBool,
     network: &ClientNetworkSettings,
-    physical: Option<&PhysicalRoute>,
+    exceptions: &[ExceptionRoute],
     mut device: Option<&mut device::Device>,
 ) -> Result<(), ClientError> {
     if let Some(device) = device.as_deref_mut() {
         // Removes an exception left behind by a client that was killed.
-        for command in rollback_commands(network, physical) {
+        for command in rollback_commands(network, exceptions) {
             let _ = execute(&command);
         }
-        for command in apply_commands(network, physical) {
+        for command in apply_commands(network, exceptions) {
             execute_with_retry(&command).map_err(|error| ClientError::new("network", error))?;
         }
         device.start_reader(Arc::clone(engine), Arc::clone(socket))?;
@@ -275,6 +283,17 @@ fn read_settings(input: &mut impl BufRead) -> Result<Settings, ClientError> {
     let dns = list(optional("dns").unwrap_or_default())
         .map(|server| server.parse().map_err(|_| invalid("dns")))
         .collect::<Result<Vec<_>, _>>()?;
+    // Hosts (`name:port`) that stay outside the tunnel. One that cannot be
+    // resolved is skipped: it is not needed to carry traffic.
+    let bypass = list(optional("bypass").unwrap_or_default())
+        .filter_map(|host| host.to_socket_addrs().ok())
+        .filter_map(|mut addresses| {
+            addresses.find_map(|address| match address {
+                SocketAddr::V4(address) => Some(*address.ip()),
+                SocketAddr::V6(_) => None,
+            })
+        })
+        .collect();
     let mtu = match optional("mtu") {
         Some(value) => value
             .parse()
@@ -305,6 +324,7 @@ fn read_settings(input: &mut impl BufRead) -> Result<Settings, ClientError> {
             routes,
             dns,
             endpoint: *endpoint_v4.ip(),
+            bypass,
             mtu,
         },
         no_device: optional("device") == Some("none"),
@@ -321,23 +341,23 @@ fn list(value: &str) -> impl Iterator<Item = &str> {
 
 fn apply_commands(
     network: &ClientNetworkSettings,
-    physical: Option<&PhysicalRoute>,
+    exceptions: &[ExceptionRoute],
 ) -> Vec<NetworkCommand> {
     if cfg!(target_os = "windows") {
-        network.windows_apply(physical)
+        network.windows_apply(exceptions)
     } else {
-        network.linux_apply(physical)
+        network.linux_apply(exceptions)
     }
 }
 
 fn rollback_commands(
     network: &ClientNetworkSettings,
-    physical: Option<&PhysicalRoute>,
+    exceptions: &[ExceptionRoute],
 ) -> Vec<NetworkCommand> {
     if cfg!(target_os = "windows") {
-        network.windows_rollback(physical)
+        network.windows_rollback(exceptions)
     } else {
-        network.linux_rollback(physical)
+        network.linux_rollback(exceptions)
     }
 }
 

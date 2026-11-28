@@ -48,6 +48,13 @@ pub struct PhysicalRoute {
     pub interface: String,
 }
 
+/// A host that keeps using the physical network while the tunnel is up.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExceptionRoute {
+    pub destination: Ipv4Addr,
+    pub via: PhysicalRoute,
+}
+
 /// Settings applied to the host while the tunnel is up.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientNetworkSettings {
@@ -56,28 +63,36 @@ pub struct ClientNetworkSettings {
     pub routes: Vec<Ipv4Route>,
     pub dns: Vec<Ipv4Addr>,
     pub endpoint: Ipv4Addr,
+    /// Further hosts that must stay reachable when the tunnel is down, such as
+    /// the Gateway.
+    pub bypass: Vec<Ipv4Addr>,
     pub mtu: usize,
 }
 
 impl ClientNetworkSettings {
-    /// Whether encrypted datagrams would be routed back into the tunnel
-    /// unless the endpoint gets its own route.
+    /// Hosts that the tunnel routes would capture and that therefore need
+    /// their own route: the VPN endpoint, or its datagrams would loop, and the
+    /// bypass hosts.
     #[must_use]
-    pub fn needs_endpoint_route(&self) -> bool {
-        self.routes
-            .iter()
-            .any(|route| route.contains(self.endpoint))
+    pub fn exception_destinations(&self) -> Vec<Ipv4Addr> {
+        let mut destinations: Vec<Ipv4Addr> = std::iter::once(self.endpoint)
+            .chain(self.bypass.iter().copied())
+            .filter(|address| self.routes.iter().any(|route| route.contains(*address)))
+            .collect();
+        destinations.sort_unstable();
+        destinations.dedup();
+        destinations
     }
 
     /// Commands that configure Windows through `netsh`. The endpoint route
-    /// comes first so that no datagram can loop into the tunnel.
+    /// exceptions come first so that no datagram can loop into the tunnel.
     #[must_use]
-    pub fn windows_apply(&self, physical: Option<&PhysicalRoute>) -> Vec<NetworkCommand> {
+    pub fn windows_apply(&self, exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
         let name = format!("name={}", self.interface);
-        let mut commands = Vec::new();
-        if let Some(physical) = physical {
-            commands.push(self.windows_endpoint_route("add", physical));
-        }
+        let mut commands: Vec<NetworkCommand> = exceptions
+            .iter()
+            .map(|exception| windows_exception("add", exception))
+            .collect();
         commands.push(netsh([
             "interface",
             "ipv4",
@@ -134,20 +149,20 @@ impl ClientNetworkSettings {
     /// Commands that undo what outlives the Windows adapter. Routes and DNS on
     /// the adapter disappear with it.
     #[must_use]
-    pub fn windows_rollback(&self, physical: Option<&PhysicalRoute>) -> Vec<NetworkCommand> {
-        physical
-            .map(|physical| self.windows_endpoint_route("delete", physical))
-            .into_iter()
+    pub fn windows_rollback(&self, exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
+        exceptions
+            .iter()
+            .map(|exception| windows_exception("delete", exception))
             .collect()
     }
 
     /// Commands that configure Linux through `ip`.
     #[must_use]
-    pub fn linux_apply(&self, physical: Option<&PhysicalRoute>) -> Vec<NetworkCommand> {
-        let mut commands = Vec::new();
-        if let Some(physical) = physical {
-            commands.push(self.linux_endpoint_route("add", physical));
-        }
+    pub fn linux_apply(&self, exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
+        let mut commands: Vec<NetworkCommand> = exceptions
+            .iter()
+            .map(|exception| linux_exception("add", exception))
+            .collect();
         commands.push(ip([
             "addr",
             "add",
@@ -178,50 +193,50 @@ impl ClientNetworkSettings {
 
     /// Commands that undo what outlives the Linux interface.
     #[must_use]
-    pub fn linux_rollback(&self, physical: Option<&PhysicalRoute>) -> Vec<NetworkCommand> {
-        physical
-            .map(|physical| self.linux_endpoint_route("del", physical))
-            .into_iter()
+    pub fn linux_rollback(&self, exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
+        exceptions
+            .iter()
+            .map(|exception| linux_exception("del", exception))
             .collect()
     }
+}
 
-    fn windows_endpoint_route(&self, action: &str, physical: &PhysicalRoute) -> NetworkCommand {
-        let mut args = vec![
-            "interface".to_owned(),
-            "ipv4".to_owned(),
-            action.to_owned(),
-            "route".to_owned(),
-            format!("prefix={}/32", self.endpoint),
-            format!("interface={}", physical.interface),
-            format!(
-                "nexthop={}",
-                physical.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)
-            ),
-        ];
-        if action == "add" {
-            args.push("metric=1".to_owned());
-        }
-        args.push("store=active".to_owned());
-        NetworkCommand {
-            program: "netsh".to_owned(),
-            args,
-        }
+fn windows_exception(action: &str, exception: &ExceptionRoute) -> NetworkCommand {
+    let mut args = vec![
+        "interface".to_owned(),
+        "ipv4".to_owned(),
+        action.to_owned(),
+        "route".to_owned(),
+        format!("prefix={}/32", exception.destination),
+        format!("interface={}", exception.via.interface),
+        format!(
+            "nexthop={}",
+            exception.via.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)
+        ),
+    ];
+    if action == "add" {
+        args.push("metric=1".to_owned());
     }
+    args.push("store=active".to_owned());
+    NetworkCommand {
+        program: "netsh".to_owned(),
+        args,
+    }
+}
 
-    fn linux_endpoint_route(&self, action: &str, physical: &PhysicalRoute) -> NetworkCommand {
-        let mut args = vec![
-            "route".to_owned(),
-            action.to_owned(),
-            format!("{}/32", self.endpoint),
-        ];
-        if let Some(gateway) = physical.gateway {
-            args.extend(["via".to_owned(), gateway.to_string()]);
-        }
-        args.extend(["dev".to_owned(), physical.interface.clone()]);
-        NetworkCommand {
-            program: "ip".to_owned(),
-            args,
-        }
+fn linux_exception(action: &str, exception: &ExceptionRoute) -> NetworkCommand {
+    let mut args = vec![
+        "route".to_owned(),
+        action.to_owned(),
+        format!("{}/32", exception.destination),
+    ];
+    if let Some(gateway) = exception.via.gateway {
+        args.extend(["via".to_owned(), gateway.to_string()]);
+    }
+    args.extend(["dev".to_owned(), exception.via.interface.clone()]);
+    NetworkCommand {
+        program: "ip".to_owned(),
+        args,
     }
 }
 
@@ -274,8 +289,12 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::{
-        ClientNetworkSettings, Ipv4Route, PhysicalRoute, parse_linux_route, parse_windows_route,
+        ClientNetworkSettings, ExceptionRoute, Ipv4Route, PhysicalRoute, parse_linux_route,
+        parse_windows_route,
     };
+
+    const ENDPOINT: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
+    const GATEWAY: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
     fn settings(routes: &[&str]) -> ClientNetworkSettings {
         ClientNetworkSettings {
@@ -286,34 +305,46 @@ mod tests {
                 .map(|route| Ipv4Route::parse(route).unwrap())
                 .collect(),
             dns: vec![Ipv4Addr::new(1, 1, 1, 1)],
-            endpoint: Ipv4Addr::new(203, 0, 113, 10),
+            endpoint: ENDPOINT,
+            bypass: vec![GATEWAY, ENDPOINT],
             mtu: 1_360,
         }
     }
 
     #[test]
-    fn only_routes_covering_the_endpoint_require_an_exception() {
-        assert!(settings(&["0.0.0.0/1", "128.0.0.0/1"]).needs_endpoint_route());
-        assert!(settings(&["0.0.0.0/0"]).needs_endpoint_route());
-        assert!(!settings(&["10.80.0.0/16"]).needs_endpoint_route());
+    fn only_hosts_captured_by_tunnel_routes_require_exceptions() {
+        assert_eq!(
+            settings(&["0.0.0.0/1", "128.0.0.0/1"]).exception_destinations(),
+            [GATEWAY, ENDPOINT]
+        );
+        assert_eq!(settings(&["0.0.0.0/0"]).exception_destinations().len(), 2);
+        assert!(
+            settings(&["10.80.0.0/16"])
+                .exception_destinations()
+                .is_empty()
+        );
         assert!(Ipv4Route::parse("10.0.0.0/33").is_none());
         assert!(Ipv4Route::parse("::/0").is_none());
     }
 
     #[test]
-    fn endpoint_exception_precedes_tunnel_routes() {
-        let physical = PhysicalRoute {
-            gateway: Some(Ipv4Addr::new(192, 168, 0, 1)),
-            interface: "7".to_owned(),
+    fn exceptions_precede_tunnel_routes() {
+        let exception = ExceptionRoute {
+            destination: ENDPOINT,
+            via: PhysicalRoute {
+                gateway: Some(Ipv4Addr::new(192, 168, 0, 1)),
+                interface: "7".to_owned(),
+            },
         };
+        let exceptions = std::slice::from_ref(&exception);
         let settings = settings(&["0.0.0.0/1"]);
-        let apply = settings.windows_apply(Some(&physical));
+        let apply = settings.windows_apply(exceptions);
         assert!(apply[0].args.contains(&"prefix=203.0.113.10/32".to_owned()));
         assert!(apply[0].args.contains(&"interface=7".to_owned()));
-        assert_eq!(settings.windows_rollback(Some(&physical)).len(), 1);
-        assert!(settings.windows_rollback(None).is_empty());
+        assert_eq!(settings.windows_rollback(exceptions).len(), 1);
+        assert!(settings.windows_rollback(&[]).is_empty());
         assert_eq!(
-            settings.linux_apply(Some(&physical))[0].args,
+            settings.linux_apply(exceptions)[0].args,
             [
                 "route",
                 "add",
