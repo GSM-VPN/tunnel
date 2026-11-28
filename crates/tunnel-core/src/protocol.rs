@@ -72,6 +72,15 @@ impl TryFrom<u8> for PacketType {
 pub struct SessionId(pub u32);
 
 impl SessionId {
+    /// Returns an unpredictable non-zero ID, or `None` when the operating
+    /// system cannot provide randomness.
+    #[must_use]
+    pub fn random() -> Option<Self> {
+        let mut bytes = [0; 4];
+        getrandom::fill(&mut bytes).ok()?;
+        Some(Self(u32::from_be_bytes(bytes).max(1)))
+    }
+
     /// Creates a session ID after rejecting the reserved zero value.
     ///
     /// # Errors

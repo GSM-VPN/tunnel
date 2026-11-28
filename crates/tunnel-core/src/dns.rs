@@ -777,7 +777,7 @@ mod tests {
         assert!(cache.get(7, now + Duration::from_secs(1)).is_none());
 
         cache.insert(7, vec![4], Duration::from_hours(25), now);
-        cache.insert(8, vec![5], Duration::from_secs(60), now);
+        cache.insert(8, vec![5], Duration::from_mins(1), now);
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.get(7, now), Some([4].as_slice()));
         assert!(cache.get(8, now).is_none());

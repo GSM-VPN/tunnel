@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "tunnel-core"
 path = "src/tunnel_core_bin.rs"
 
+[[bin]]
+name = "tunnel-client"
+path = "src/tunnel_client_bin.rs"
+
 [lints]
 workspace = true
 
@@ -20,7 +24,7 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 getrandom = "0.3"
 sha2 = "0.10"
-snow = "0.10"
+snow = { version = "0.10", features = ["risky-raw-split"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"
 

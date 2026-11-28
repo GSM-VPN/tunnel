@@ -1,16 +1,22 @@
 //! Foundational types and codecs for the GSM Tunnel data plane.
 
 mod address_pool;
+mod client_engine;
+mod client_network;
 mod codec;
 mod crypto;
 mod device;
 mod dns;
 mod encrypted_engine;
 mod engine;
+mod handshake;
 mod protocol;
 mod rate_limit;
+mod server_engine;
+mod server_runtime;
 mod session;
 mod session_endpoint;
+mod session_link;
 mod session_table;
 mod throughput;
 mod transport;
@@ -35,6 +41,13 @@ mod peer;
 mod windows_management_server;
 
 pub use address_pool::{AddressPoolError, ClientAddressPool, ClientAddresses};
+pub use client_engine::{
+    ClientEngine, ClientEngineConfig, ClientOutput, HANDSHAKE_RETRY, KEEPALIVE_INTERVAL,
+    PEER_TIMEOUT, REKEY_AFTER,
+};
+pub use client_network::{
+    ClientNetworkSettings, Ipv4Route, PhysicalRoute, parse_linux_route, parse_windows_route,
+};
 pub use codec::{TunnelHeader, TunnelPacket};
 pub use crypto::{ConcurrentReplayWindow, CryptoError, ReplayWindow, SessionCipher};
 pub use device::{DeviceError, MemoryDevice, TunnelDevice};
@@ -45,7 +58,11 @@ pub use dns::{
 };
 pub use encrypted_engine::{EncryptedTunnel, EncryptedTunnelError};
 pub use engine::{PlainTunnel, TunnelError};
-pub use identity::{IdentityConfigError, ServerIdentity};
+pub use handshake::{
+    ClientHandshake, DIRECTION_CLIENT_TO_SERVER, DIRECTION_SERVER_TO_CLIENT, HandshakeError,
+    ReceivedInitiation, SessionCiphers,
+};
+pub use identity::{IdentityConfigError, ServerIdentity, decode_key};
 pub use ip_packet::{
     InnerIpPacketError, InnerIpPacketInfo, InnerIpVersion, PeerSourcePolicy, ipv4_header_checksum,
     is_tunnel_ipv4_address, validate_inner_ip_packet, validate_inner_ip_packet_from_peer,
@@ -54,7 +71,7 @@ pub use ip_packet::{
 pub use key_rotation::{KeyRotationPolicy, RotationReason};
 #[cfg(target_os = "linux")]
 pub use linux_device::LinuxTunDevice;
-pub use management::{EngineState, ManagedSession};
+pub use management::{DataPlaneStarter, EngineState, ManagedSession};
 pub use management::{
     MAX_MANAGEMENT_FRAME_SIZE, ManagementError, ManagementRequest, ManagementResponse,
     ManagementService, OPERATION_CREATE_SESSION, OPERATION_GET_HEALTH, OPERATION_GET_SESSION,
@@ -74,7 +91,9 @@ pub use network::{
     NetworkConfigError, PathMtuObservation, TunnelNetworkConfig, WindowsClientNetworkPlan,
     WindowsKillSwitchPlan,
 };
-pub use noise::{NOISE_IK_PARAMS, NoiseHandshake, NoiseHandshakeError, NoiseTransport};
+pub use noise::{
+    NOISE_IK_PARAMS, NoiseHandshake, NoiseHandshakeError, NoiseTransport, SessionKeys,
+};
 pub use peer::{PeerAuthorization, PeerRegistry, PeerRegistryError, PeerSummary};
 pub use protocol::{
     AEAD_TAG_SIZE, KeyGeneration, MAX_ENCRYPTED_PAYLOAD_SIZE, MAX_PACKET_SIZE, MAX_PAYLOAD_SIZE,
@@ -82,6 +101,13 @@ pub use protocol::{
     SessionId, SessionState,
 };
 pub use rate_limit::{PeerRateLimiter, RateLimitKind, RateLimitPolicy};
+pub use server_engine::{
+    ApprovedPeer, PeerDirectory, SESSION_IDLE_TIMEOUT, SESSION_MAX_AGE, ServerEngine,
+    ServerEngineConfig, ServerOutput,
+};
+pub use server_runtime::{
+    DeviceFactory, DevicePair, DiscardDevice, inner_mtu, install_server_data_plane,
+};
 pub use session::{
     IdleAction, LifecycleState, ReconnectDataPolicy, ReconnectMeasurement, SessionError,
     SessionEvent, SessionMachine, SessionPolicy, SessionTransitionLog, Transition,

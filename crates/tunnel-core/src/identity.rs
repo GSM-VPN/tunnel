@@ -8,6 +8,16 @@ use zeroize::Zeroizing;
 
 const SERVER_PRIVATE_KEY_ENV: &str = "SERVER_PRIVATE_KEY";
 
+/// Decodes a 32-byte key from canonical standard Base64.
+#[must_use]
+pub fn decode_key(encoded: &str) -> Option<[u8; 32]> {
+    if encoded.len() != 44 {
+        return None;
+    }
+    let decoded = Zeroizing::new(STANDARD.decode(encoded).ok()?);
+    decoded.as_slice().try_into().ok()
+}
+
 /// Errors returned while loading the Rust Core's long-term identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IdentityConfigError {

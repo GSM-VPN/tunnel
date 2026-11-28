@@ -52,6 +52,16 @@ impl WintunDevice {
         })
     }
 
+    /// Returns the packet session, so that one thread can block on receive
+    /// while another sends. [`wintun::Session::shutdown`] ends the receive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError::Closed`] after [`TunnelDevice::close`].
+    pub fn session(&self) -> Result<Arc<wintun::Session>, DeviceError> {
+        self.session.clone().ok_or(DeviceError::Closed)
+    }
+
     /// Returns the Windows adapter's friendly name.
     ///
     /// # Errors

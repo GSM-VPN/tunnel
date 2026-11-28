@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::{ApprovedPeer, PeerDirectory, SessionId};
 use crate::{
     LifecycleState, Metrics, PeerAuthorization, PeerRegistry, PeerRegistryError,
     TunnelNetworkConfig,
@@ -64,6 +65,7 @@ pub struct ManagementResponse {
 
 /// Rust Core control-plane state owned by the management server.
 pub struct ManagementService {
+    data_plane: Option<DataPlaneStarter>,
     peers: PeerRegistry,
     max_sessions: usize,
     metrics: Metrics,
@@ -71,6 +73,10 @@ pub struct ManagementService {
     config: TunnelNetworkConfig,
     sessions: HashMap<u32, ManagedSession>,
 }
+
+/// Starts packet forwarding with the accepted network configuration.
+pub type DataPlaneStarter =
+    Box<dyn FnMut(&TunnelNetworkConfig) -> Result<(), String> + Send + 'static>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EngineState {
@@ -92,6 +98,7 @@ impl ManagementService {
     #[must_use]
     pub fn new(max_peers: usize, metrics: Metrics) -> Self {
         Self {
+            data_plane: None,
             peers: PeerRegistry::new(max_peers),
             max_sessions: max_peers,
             metrics,
@@ -104,6 +111,22 @@ impl ManagementService {
     #[must_use]
     pub const fn state(&self) -> EngineState {
         self.state
+    }
+
+    /// Installs the callback that `Start` runs before reporting success.
+    pub fn set_data_plane(&mut self, starter: DataPlaneStarter) {
+        self.data_plane = Some(starter);
+    }
+
+    #[must_use]
+    pub fn metrics(&self) -> Metrics {
+        self.metrics.clone()
+    }
+
+    /// IDs of the sessions currently known to the control plane.
+    #[must_use]
+    pub fn session_ids(&self) -> Vec<u32> {
+        self.sessions.keys().copied().collect()
     }
 
     /// Dispatches one decoded control-plane request.
@@ -223,6 +246,12 @@ impl ManagementService {
         }
         match self.state {
             EngineState::Ready => {
+                if let Some(start_data_plane) = self.data_plane.as_mut()
+                    && let Err(error) = start_data_plane(&self.config)
+                {
+                    eprintln!("data plane start failed: {error}");
+                    return (STATUS_UNAVAILABLE, 7, Vec::new());
+                }
                 self.state = EngineState::Running;
                 (STATUS_OK, 0, Vec::new())
             }
@@ -351,6 +380,45 @@ impl ManagementService {
             EngineState::Uninitialized => (STATUS_UNAVAILABLE, "uninitialized"),
         };
         (status, 0, label.as_bytes().to_vec())
+    }
+}
+
+impl PeerDirectory for ManagementService {
+    fn approved_peer(&self, public_key: &[u8; 32], now: SystemTime) -> Option<ApprovedPeer> {
+        if self.state != EngineState::Running {
+            return None;
+        }
+        let peer = self.peers.find_by_public_key(public_key, now)?;
+        peer.ipv4.map(|ipv4| ApprovedPeer {
+            peer_id: peer.peer_id,
+            ipv4,
+        })
+    }
+
+    fn is_active(&self, peer_id: u64, public_key: &[u8; 32], now: SystemTime) -> bool {
+        self.state == EngineState::Running && self.peers.is_authorized(peer_id, public_key, now)
+    }
+
+    fn session_opened(&mut self, session_id: SessionId, peer_id: u64) {
+        self.sessions.insert(
+            session_id.0,
+            ManagedSession {
+                session_id: session_id.0,
+                peer_id,
+                state: LifecycleState::Established,
+            },
+        );
+        self.metrics.session_started();
+    }
+
+    fn has_session(&self, session_id: SessionId) -> bool {
+        self.sessions.contains_key(&session_id.0)
+    }
+
+    fn session_closed(&mut self, session_id: SessionId) {
+        if self.sessions.remove(&session_id.0).is_some() {
+            self.metrics.session_closed_for(session_id);
+        }
     }
 }
 

@@ -86,6 +86,28 @@ impl LinuxTunDevice {
         &self.name
     }
 
+    /// Returns a second handle to the same interface, so that one thread can
+    /// block on reads while another writes. The interface is removed when the
+    /// last handle closes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DeviceError`] when the device is closed or the descriptor
+    /// cannot be duplicated.
+    pub fn try_clone(&self) -> Result<Self, DeviceError> {
+        let file = self
+            .file
+            .as_ref()
+            .ok_or(DeviceError::Closed)?
+            .try_clone()
+            .map_err(|error| DeviceError::Io(error.kind()))?;
+        Ok(Self {
+            file: Some(file),
+            name: self.name.clone(),
+            mtu: self.mtu,
+        })
+    }
+
     /// Configures non-blocking packet I/O for event-loop based integrations.
     ///
     /// # Errors
