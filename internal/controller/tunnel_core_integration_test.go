@@ -42,6 +42,8 @@ func TestTunnelCoreBinaryManagementContract(t *testing.T) {
 		Env: []string{
 			// Deterministic test identity; it is never sent over IPC.
 			"SERVER_PRIVATE_KEY=" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
+			// The management contract does not need a privileged TUN device.
+			"TUNNEL_CORE_DEVICE=discard",
 		},
 	}
 	var process CoreProcess

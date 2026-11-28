@@ -91,7 +91,12 @@ func (s CoreSynchronizer) Synchronize(ctx context.Context, state CoreDesiredStat
 		peerIDs = append(peerIDs, peerID)
 	}
 	sort.Slice(peerIDs, func(i, j int) bool { return peerIDs[i] < peerIDs[j] })
+	now := time.Now()
 	for _, peerID := range peerIDs {
+		// Core rejects expired approvals, which would fail the whole restore.
+		if !state.peers[peerID].ExpiresAt.After(now) {
+			continue
+		}
 		if _, err := s.Client.RegisterPeer(requestIDs.Next(), state.peers[peerID]); err != nil {
 			return fmt.Errorf("%w during peer %d: %v", ErrCoreSyncFailed, peerID, err)
 		}
@@ -112,7 +117,7 @@ func waitForSocket(ctx context.Context, path string, timeout, interval time.Dura
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for {
-		if _, err := os.Stat(path); err == nil {
+		if err := probeIPC(path); err == nil {
 			return nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: %v", ErrCoreSyncFailed, err)

@@ -16,3 +16,13 @@ func dialIPC(address string, timeout time.Duration) (net.Conn, error) {
 	}
 	return winio.DialPipe(address, &timeout)
 }
+
+// probeIPC reports whether the Core pipe accepts connections. A named pipe
+// cannot be inspected with os.Stat.
+func probeIPC(address string) error {
+	connection, err := dialIPC(address, 100*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	return connection.Close()
+}

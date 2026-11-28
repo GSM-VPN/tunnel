@@ -18,6 +18,15 @@
 | WireGuard rollback | 절차 문서화됨 | [`wireguard-rollback-policy.md`](./wireguard-rollback-policy.md) |
 | Linux Core 설치 예시 | 준비됨 | [`../deploy/README.md`](../deploy/README.md), `deploy/systemd/gsm-tunnel-core.service` |
 
+## 데이터 경로와 서비스 연동
+
+| 영역 | 상태 | 확인 방법 |
+| --- | --- | --- |
+| 서버·클라이언트 프로토콜 엔진 | 로컬 검증됨 (메모리 상의 다중 peer) | `cargo test`의 `client_engine` 테스트 |
+| Gateway·VPN Server·Core·클라이언트 연동 | 로컬 검증됨 (Windows, 패킷 전달 비활성) | 등록·핸드셰이크·해제·재시작 복구 수동 통합 실행 |
+| Linux TUN 종단 간 | 테스트 작성, CI 결과 확인 필요 | `scripts/test-linux-tunnel-e2e.sh` |
+| Windows Wintun 클라이언트 | 컴파일 확인, 실제 adapter 미검증 | 관리자 권한과 `wintun.dll` 필요 |
+
 ## 현재 제한 범위
 
 다음 항목은 코드와 계획만으로 완료 처리하지 않는다.

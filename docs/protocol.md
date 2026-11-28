@@ -1,5 +1,36 @@
 # GSM Tunnel 프로토콜
 
+## 연결 수립
+
+`Noise_IK_25519_ChaChaPoly_SHA256`을 사용한다. 클라이언트는 서버 공개키를 Gateway에서 받는다.
+
+1. Handshake Initiation: 헤더의 session ID는 클라이언트가 정한 임의 값이다. payload는 Noise 첫
+   메시지이며, 암호화된 내용은 8바이트 Unix millisecond timestamp다.
+2. Handshake Response: 헤더는 1의 session ID를 그대로 돌려준다. payload는 Noise 두 번째
+   메시지이며, 암호화된 내용은 서버가 정한 4바이트 data session ID다.
+3. 두 방향의 data key는 Noise Split 결과다. 클라이언트→서버 방향은 nonce direction 1,
+   서버→클라이언트는 2다. key generation은 0이다.
+4. 클라이언트는 바로 Keepalive를 보낸다. 서버는 새 session의 인증된 datagram을 받은 뒤에야
+   같은 peer의 이전 session을 교체한다. 따라서 재전송된 initiation은 기존 연결을 끊지 못한다.
+
+서버는 승인된 공개키에만 응답한다. timestamp는 서버 시각과 10분 이내여야 하고 같은 키의 이전
+값보다 커야 한다. initiation 처리량은 전체 초당 50개, 출발지당 초당 5개로 제한한다.
+
+## 연결 유지
+
+| 항목 | 값 |
+| --- | --- |
+| initiation 재전송 | 2초 |
+| 클라이언트 Keepalive (서버가 같은 종류로 응답) | 10초 |
+| 클라이언트의 연결 상실 판단과 재연결 | 35초 |
+| 서버의 유휴 session 제거 | 60초 |
+| 새 handshake로 key 교체 | 60분 (서버 상한 70분) |
+
+Session Termination은 암호화된 빈 payload다. 클라이언트는 해제할 때, 서버는 승인이 철회·만료되거나
+session을 제거할 때 보낸다. 서버는 session의 endpoint를 새로 인증된 datagram의 출발지로만 바꾼다.
+
+## 패킷 형식
+
 프로토콜 식별자는 `gsm-tunnel`, 버전은 `1.0.0`이며 모든 정수는 네트워크 바이트 순서(big endian)를 사용한다. 고정 터널 헤더의 크기는 24바이트다.
 
 | 오프셋 | 크기 | 필드 |
