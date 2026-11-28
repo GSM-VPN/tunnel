@@ -374,10 +374,9 @@ mod tests {
             [GATEWAY, ENDPOINT]
         );
         assert_eq!(settings(&["0.0.0.0/0"]).exception_destinations().len(), 2);
-        assert!(
-            settings(&["10.80.0.0/16"])
-                .exception_destinations()
-                .is_empty()
+        assert_eq!(
+            settings(&["10.80.0.0/16"]).exception_destinations(),
+            [] as [Ipv4Addr; 0]
         );
         assert!(Ipv4Route::parse("10.0.0.0/33").is_none());
         assert!(Ipv4Route::parse("::/0").is_none());
@@ -420,7 +419,7 @@ mod tests {
         assert!(apply[0].args.contains(&"prefix=203.0.113.10/32".to_owned()));
         assert!(apply[0].args.contains(&"interface=7".to_owned()));
         assert_eq!(settings.windows_rollback(exceptions).len(), 1);
-        assert!(settings.windows_rollback(&[]).is_empty());
+        assert_eq!(settings.windows_rollback(&[]), []);
         assert_eq!(
             settings.linux_apply(exceptions)[0].args,
             [
