@@ -26,6 +26,7 @@
 | Gateway·VPN Server·Core·클라이언트 연동 | 로컬 검증됨 (Windows, 패킷 전달 비활성) | 등록·핸드셰이크·해제·재시작 복구 수동 통합 실행 |
 | Linux TUN 종단 간 | 테스트 작성, CI 결과 확인 필요 | `scripts/test-linux-tunnel-e2e.sh` |
 | Windows Wintun 클라이언트 | 컴파일 확인, 실제 adapter 미검증 | 관리자 권한과 `wintun.dll` 필요 |
+| Windows VPN Server (Wintun·NetNat·부팅 작업) | 컴파일과 제어 경로 확인, 패킷 전달 미검증 | `deploy/windows/README.md`의 확인 절차 |
 
 ## 현재 제한 범위
 

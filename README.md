@@ -91,10 +91,10 @@ transport만 확인한다. 자세한 범위는 [`examples/README.md`](./examples
 | 실행 파일 | 역할 |
 | --- | --- |
 | `cmd/vpn-server` (Go) | Gateway 등록, 서명된 peer 승인·철회, Rust Core 실행 |
-| `tunnel-core` (Rust) | UDP·핸드셰이크·암호화·Linux TUN 서버 데이터 경로 |
+| `tunnel-core` (Rust) | UDP·핸드셰이크·암호화·Linux TUN 또는 Windows Wintun 서버 데이터 경로 |
 | `tunnel-client` (Rust) | Windows(Wintun)·Linux 클라이언트. 설정을 표준 입력으로 받는다 |
 
-Linux 서버 배포는 [`deploy/README.md`](./deploy/README.md)를 따른다. 설정 템플릿에는 실제
+Windows 서버는 [`deploy/windows/README.md`](./deploy/windows/README.md), Linux 서버는 [`deploy/README.md`](./deploy/README.md)를 따른다. 설정 템플릿에는 실제
 secret이나 private key를 넣지 않는다.
 
 두 network namespace 사이에서 실제 TUN 통신을 확인하려면 root 권한이 있는 Linux에서 실행한다.
@@ -169,5 +169,4 @@ npm run lang:install
 
 Use `npm run lang:go` or `npm run lang:rust` to install one toolchain. The
 Controller-Core IPC uses Unix sockets on Unix and a named pipe on Windows.
-Windows VPN service deployment is not yet supported; see
-[`deploy/windows/README.md`](./deploy/windows/README.md).
+Windows VPN Server 설치는 [`deploy/windows/README.md`](./deploy/windows/README.md)를 따른다.
