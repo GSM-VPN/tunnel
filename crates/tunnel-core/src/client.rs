@@ -95,7 +95,7 @@ pub fn run() -> Result<(), ClientError> {
             &settings.wintun_path,
         )?)
     };
-    let exceptions = match device.as_ref() {
+    let mut exceptions = match device.as_ref() {
         Some(_) => settings
             .network
             .exception_destinations()
@@ -116,7 +116,7 @@ pub fn run() -> Result<(), ClientError> {
         &mut buffer,
         &stop,
         &settings.network,
-        &exceptions,
+        &mut exceptions,
         device.as_mut(),
     );
 
@@ -142,7 +142,7 @@ fn serve(
     buffer: &mut [u8],
     stop: &AtomicBool,
     network: &ClientNetworkSettings,
-    exceptions: &[ExceptionRoute],
+    exceptions: &mut Vec<ExceptionRoute>,
     mut device: Option<&mut device::Device>,
 ) -> Result<(), ClientError> {
     if let Some(device) = device.as_deref_mut() {
@@ -159,6 +159,7 @@ fn serve(
     report("state connected");
     let mut connected = true;
     let mut losses = lock(engine).lost_sessions();
+    let mut next_route_refresh = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         drive(engine, socket, buffer, &mut |packet| {
             if let Some(device) = device.as_deref_mut() {
@@ -184,9 +185,127 @@ fn serve(
             } else {
                 "state reconnecting"
             });
+            if !connected {
+                next_route_refresh = Instant::now();
+            }
+        }
+        // A Wi-Fi change can leave the endpoint exception route pinned to the
+        // old interface. Re-resolve it while the tunnel is recovering so the
+        // next handshake follows the new physical network.
+        if !connected && Instant::now() >= next_route_refresh {
+            let _ = refresh_exception_routes(network, exceptions);
+            next_route_refresh = Instant::now() + Duration::from_secs(1);
         }
     }
     Ok(())
+}
+
+fn refresh_exception_routes(
+    network: &ClientNetworkSettings,
+    exceptions: &mut Vec<ExceptionRoute>,
+) -> Result<(), ClientError> {
+    // Remove the old exception before Find-NetRoute runs. Otherwise Windows
+    // quite correctly reports that old static route instead of the new Wi-Fi
+    // route we need to discover.
+    for command in exception_rollback_commands(exceptions) {
+        let _ = execute(&command);
+    }
+    let refreshed = match network
+        .exception_destinations()
+        .into_iter()
+        .map(|destination| {
+            Ok(ExceptionRoute {
+                destination,
+                via: physical_route(destination)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ClientError>>()
+    {
+        Ok(refreshed) => refreshed,
+        Err(error) => {
+            for command in exception_apply_commands(exceptions) {
+                let _ = execute(&command);
+            }
+            return Err(error);
+        }
+    };
+    if refreshed == *exceptions {
+        for command in exception_apply_commands(exceptions) {
+            let _ = execute(&command);
+        }
+        return Ok(());
+    }
+
+    for command in exception_apply_commands(&refreshed) {
+        if let Err(error) = execute_with_retry(&command) {
+            for command in exception_apply_commands(exceptions) {
+                let _ = execute(&command);
+            }
+            return Err(ClientError::new("network", error));
+        }
+    }
+    *exceptions = refreshed;
+    Ok(())
+}
+
+fn exception_apply_commands(exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
+    if cfg!(target_os = "windows") {
+        exceptions
+            .iter()
+            .map(|exception| NetworkCommand {
+                program: "netsh".to_owned(),
+                args: vec![
+                    "interface".to_owned(),
+                    "ipv4".to_owned(),
+                    "add".to_owned(),
+                    "route".to_owned(),
+                    format!("prefix={}/32", exception.destination),
+                    format!("interface={}", exception.via.interface),
+                    format!(
+                        "nexthop={}",
+                        exception.via.gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)
+                    ),
+                    "metric=1".to_owned(),
+                    "store=active".to_owned(),
+                ],
+            })
+            .collect()
+    } else {
+        exceptions
+            .iter()
+            .map(|exception| {
+                let mut args = vec![
+                    "route".to_owned(),
+                    "add".to_owned(),
+                    format!("{}/32", exception.destination),
+                ];
+                if let Some(gateway) = exception.via.gateway {
+                    args.push("via".to_owned());
+                    args.push(gateway.to_string());
+                }
+                args.push("dev".to_owned());
+                args.push(exception.via.interface.clone());
+                NetworkCommand {
+                    program: "ip".to_owned(),
+                    args,
+                }
+            })
+            .collect()
+    }
+}
+
+fn exception_rollback_commands(exceptions: &[ExceptionRoute]) -> Vec<NetworkCommand> {
+    exception_apply_commands(exceptions)
+        .into_iter()
+        .map(|mut command| {
+            if command.program == "netsh" {
+                command.args[2] = "delete".to_owned();
+            } else {
+                command.args[1] = "del".to_owned();
+            }
+            command
+        })
+        .collect()
 }
 
 /// Sends due datagrams, then waits for at most one datagram from the server.
